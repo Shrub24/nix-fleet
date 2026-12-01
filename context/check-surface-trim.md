@@ -106,6 +106,28 @@ user; deadnix, pinned at the highest formatter priority, removes it during
 stays only while a check still calls it — and because a trim that leaves dead
 bindings behind looks like drift in the next review.
 
+## Native Bifrost replaces the fleet service implementation
+
+**Id:** c9b4ee9d-9168-4492-8027-8d78446598a0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+
+NixOS now owns the Bifrost unit, so disabling it would keep a second
+implementation of the same service just to preserve the fleet option shape.
+Keep the fleet's package and plugin build contract, local endpoint, and failure
+registration; submit ordinary settings through the upstream module. The existing
+Homelab state stays at its backup path and is bound into the unit's native state
+directory. Changing the storage layout or service account is not required to
+adopt the upstream unit.
+
+The old lifecycle assertions protected the fleet's custom state-directory split,
+network ordering and exact restart trigger. Those are no longer fleet-owned
+behaviours. The integration check covers endpoint projection and failure
+registration; the runtime check still covers the fleet binary with the native
+startup command, configuration restoration and routing. The bind and backup
+mapping belong to the Homelab deployment contract.
+
 ## What the trim removed, and what covers each claim
 
 **Id:** 5c81d0a4-6f27-4a5e-9b13-2e7f4c8a91b6
