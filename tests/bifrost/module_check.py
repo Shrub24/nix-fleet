@@ -17,11 +17,13 @@ from voyage_check import wait_ready
 
 def main():
     launch = json.loads(Path(sys.argv[1]).read_text())
-    app = Path(launch["dataDir"])
+    app = Path.cwd() / "bifrost-state"
     app.mkdir(mode=0o700)
     target = app / "config.json"
-    expected = json.loads(Path(launch["configFile"]).read_text())
+    expected = launch["settings"]
+    pre_start = launch["preStart"].replace(launch["stateDir"], str(app))
     command = shlex.split(launch["command"])
+    command[command.index("-app-dir") + 1] = str(app)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -32,12 +34,12 @@ def main():
     headers = {"X-Bifrost-Setup-Token": setup_token}
     environment = dict(os.environ, BIFROST_SETUP_TOKEN=setup_token)
     for cycle in range(2):
-        subprocess.run(["bash", "-e", "-c", launch["preStart"]], check=True)
+        subprocess.run(["bash", "-e", "-c", pre_start], check=True)
         assert json.loads(target.read_text()) == expected, "startup config was not restored"
-        assert stat.S_IMODE(target.stat().st_mode) == 0o400, "config permissions drifted"
+        assert stat.S_IMODE(target.stat().st_mode) & 0o077 == 0, "config is not private"
         log_path = app / f"cycle-{cycle}.log"
         with log_path.open("wb") as log:
-            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=environment)
+            process = subprocess.Popen(command, cwd=app, stdout=log, stderr=subprocess.STDOUT, env=environment)
         try:
             wait_ready(process, base + "/health", log_path)
             try:
@@ -60,7 +62,6 @@ def main():
             process.wait(timeout=20)
         logs.append(log_path)
         # A stale on-disk document must never become the next startup authority.
-        target.chmod(0o600)
         target.write_text('{"config_store":{"enabled":true}}')
     output = Path(sys.argv[2])
     output.mkdir()

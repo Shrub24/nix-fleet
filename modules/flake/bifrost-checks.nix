@@ -42,10 +42,15 @@ in
             extra
           ];
         }).config;
-      dataDir = "/tmp/bifrost-module-check";
       evaluated = inspect {
         services.bifrost = {
-          inherit dataDir;
+          port = 18080;
+          settings.source_of_truth = "config.json";
+          settings.config_store = {
+            enabled = true;
+            type = "sqlite";
+            config.path = "config.db";
+          };
           settings.framework.pricing = feeds;
           # The runtime test reads back the routing rules and the governance plugin.
           settings.governance.routing_rules = [
@@ -57,45 +62,37 @@ in
               targets = [ { weight = 1; } ];
             }
           ];
-          plugins.governance = { };
-          plugins.voyage-normalizer.path = "${config.packages.bifrost-voyage-plugin}/lib/bifrost/voyage.so";
+          settings.plugins = [
+            {
+              name = "governance";
+              enabled = true;
+            }
+            {
+              name = "voyage-normalizer";
+              enabled = true;
+              path = "${config.packages.bifrost-voyage-plugin}/lib/bifrost/voyage.so";
+            }
+          ];
         };
       };
-      default = inspect { };
       cfg = evaluated.services.bifrost;
       unit = evaluated.systemd.services.bifrost;
-      defaultUnit = default.systemd.services.bifrost;
-      # The two lifecycle modes are the claim: dataDir renders a write path, the
-      # default arm hands the directory to systemd instead.
-      lifecycle =
-        unit.serviceConfig.ReadWritePaths == [ cfg.dataDir ]
-        && !(unit.serviceConfig ? StateDirectory)
-        && builtins.elem "d ${cfg.dataDir} 0700 bifrost bifrost - -" evaluated.systemd.tmpfiles.rules
-        && defaultUnit.serviceConfig.StateDirectory == "bifrost"
-        && defaultUnit.serviceConfig.StateDirectoryMode == "0700"
-        && defaultUnit.serviceConfig.ReadWritePaths == [ ]
-        && !(builtins.elem "d /var/lib/bifrost 0700 bifrost bifrost - -" default.systemd.tmpfiles.rules)
-        && unit.restartTriggers == [ cfg.renderedConfigFile ]
-        && !(builtins.elem "network-online.target" unit.wants)
-        && !(builtins.elem "network-online.target" unit.after)
-        && evaluated.services.notify.events.bifrost.failure != null
-        && cfg.renderedConfig.config_store.enabled
-        &&
-          (lib.findFirst (plugin: plugin.name == "voyage-normalizer") null cfg.renderedConfig.plugins).path
-          == "${config.packages.bifrost-voyage-plugin}/lib/bifrost/voyage.so";
       launch = pkgs.writeText "bifrost-module-launch.json" (
         builtins.toJSON {
-          inherit (cfg) dataDir;
+          inherit (cfg) stateDir settings;
           inherit (unit) preStart;
           command = unit.serviceConfig.ExecStart;
-          configFile = cfg.renderedConfigFile;
         }
       );
     in
     {
-      # The two lifecycle modes and the config authority.
       checks.bifrost-module =
-        assert lifecycle;
+        assert lib.assertMsg (
+          cfg.localEndpoint.url == "http://127.0.0.1:18080"
+        ) "bifrost: local endpoint does not follow the listener port";
+        assert lib.assertMsg (
+          evaluated.services.notify.events.bifrost ? failure
+        ) "bifrost: failure event is not registered";
         pkgs.runCommand "bifrost-module-check" { } "touch $out";
 
       # The live two-cycle authority test: runs the shipped startup path.

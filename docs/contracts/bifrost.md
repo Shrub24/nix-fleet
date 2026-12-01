@@ -1,9 +1,9 @@
 # Bifrost
 
-Select `flake.modules.nixos.bifrost` to deploy the native gateway. There is no
-`services.bifrost.enable`: import is deployment. Fleet owns the package, service
-account, startup configuration and failure registration. The consumer owns
-providers, credentials, exposure, backups and telemetry policy.
+Select `flake.modules.nixos.bifrost` to enable the nixpkgs Bifrost service.
+Use the native `services.bifrost` options. The fleet aspect selects the fleet
+package by default and adds a local endpoint and failure registration. The
+consumer owns provider settings, plugins, credentials, exposure and state placement.
 
 ```nix
 {
@@ -12,9 +12,15 @@ providers, credentials, exposure, backups and telemetry policy.
   services.bifrost = {
     port = 8080;
     environmentFile = config.sops.templates."bifrost.environment".path;
-    settings = builtins.fromJSON (builtins.readFile ./bifrost.json);
-    plugins.voyage-normalizer = {
-      path = "${inputs.nix-fleet.packages.${pkgs.stdenv.hostPlatform.system}.bifrost-voyage-plugin}/lib/bifrost/voyage.so";
+    settings = (builtins.fromJSON (builtins.readFile ./bifrost.json)) // {
+      plugins = [
+        {
+          name = "voyage-normalizer";
+          enabled = true;
+          placement = "post_builtin";
+          path = "${inputs.nix-fleet.packages.${pkgs.stdenv.hostPlatform.system}.bifrost-voyage-plugin}/lib/bifrost/voyage.so";
+        }
+      ];
     };
   };
 }
@@ -27,34 +33,19 @@ only where the aspect is imported, so a consumer that also runs on hosts without
 bifrost checks for it with `lib.hasAttrByPath`. `host` must be `127.0.0.1` or `0.0.0.0`,
 an assertion refuses any other listener address.
 
-Remove any `plugins` member from the imported JSON: `plugins.*` is its sole owner.
-Move built-in registrations there too (omit `path` for a built-in). Each entry has
-`enabled` (default `true`), `placement` (default `post_builtin`), `order` (default
-`0`), and a JSON `config` object. Entries render in ascending order, with names
-breaking ties. Bifrost's placement/order support depends on its runtime mode;
-these fields are passed through, not a new fleet plugin scheduler.
+Declare the ordered plugin list in one place, either in the JSON document or
+as `settings.plugins`. For built-in plugins, omit `path`.
 
 ## Configuration and secrets
 
-`settings` is mergeable JSON-shaped configuration, not a second model of Bifrost's
-provider schema. `renderedConfig` and `renderedConfigFile` expose the effective
-startup document as data and a store file. The config store defaults to enabled:
-Bifrost needs it for governance, CEL routing and dashboard authentication.
-The default backend is SQLite at `<dataDir>/config.db`; consumers can override
-`settings.config_store.type` and its `config` object for an existing store.
-`source_of_truth` defaults to `"config.json"` and other values are refused. This
-makes sections present in the Nix document authoritative during startup
-reconciliation; omitted sections leave database rows untouched. Use explicit
-empty collections when removing declaratively managed entities.
-
-The module restores the Nix document to `<dataDir>/config.json` before every
-start, with mode `0400`, and restarts the service when the rendered document
-changes. This is startup authority, not a read-only management API: runtime
-UI/API changes may be accepted and persist in the store until the next startup
-reconciles a declared section. Do not mistake the enabled store for permission
-to make the database the configuration authority. The runtime check boots with
-the governance plugin and a declared CEL routing rule, verifies their routes,
-and tests restart restoration.
+When `settings` is set, the NixOS module restores that document to
+`<stateDir>/config.json` before each start. Set `source_of_truth = "config.json"`
+for declarative startup reconciliation and enable `config_store` for governance,
+CEL routing and dashboard authentication. Preserve the existing store backend
+and database when migrating. Startup reconciliation is not a read-only
+management API: runtime changes can persist until restart, and omitted sections
+leave database rows untouched. Use explicit empty collections to remove
+managed entities.
 
 Never put credentials in `settings` or `environment`: both enter the Nix store.
 Bind `environmentFile` to a runtime file (normally a consumer-rendered SOPS
@@ -87,17 +78,10 @@ when updating an existing deployment.
 
 ## Service and state
 
-Defaults: `host = "127.0.0.1"`, `port = 8080`, `dataDir = "/var/lib/bifrost"`,
-`logLevel = "info"`. `dataDir` is the application directory itself, not a parent
-of an `app/` directory. It is created with mode `0700`, owned by the dedicated
-`bifrost` account. State and provider data can be sensitive. The unit writes only
-there, runs unprivileged, restarts on failure and registers `bifrost.failure` with
-the notify contract. Delivery requires co-selecting the notify aspect.
-
-There is no firewall opening, ingress proxy, backup registration or ownership
-migration from old deployments. Consumers choosing an existing directory must
-migrate its ownership before starting the service. Standard
-`systemd.services.bifrost.*` options remain the service escape hatch.
+The NixOS service defaults to loopback on port `8080` and a dynamic account
+with state at `/var/lib/bifrost`. `stateDir` must be a direct child of `/var/lib`.
+The fleet aspect registers `bifrost.failure`; delivery requires co-selecting the
+notify aspect. Firewall, ingress and backups remain consumer policy.
 
 ## Native plugins
 
@@ -109,17 +93,13 @@ Voyage normalizer strips `encoding_format = "float"`, translates `dimensions` to
 ordinary provider `extra_headers` configuration.
 
 The package/plugin checks prove actual loading and outgoing request bodies. The
-module check uses the generated startup script and command to boot a fresh
-application directory with governance and CEL routing, and restart with the Nix
-configuration restored. Fixture mutations verify the named source-of-truth and
-plugin-ownership assertions; evaluation does not read generated files.
+module check uses the native startup script and command to boot with governance
+and CEL routing, then restarts against the same state and verifies that Nix-owned
+configuration is restored.
 
-## Homelab migration
+## Migrating an existing gateway
 
-Replace the local native service mechanism with the fleet import. Keep its
-provider JSON as `settings`, move plugin entries to `plugins.*`, and retain the
-SOPS-rendered environment file. Bind the existing application directory directly
-(e.g. `dataDir = "/srv/data/bifrost/app"`). Keep the consumer's host bind, canonical
-port, source-scoped firewall rules and backups. Remove its account declarations,
-config-render unit, lifecycle unit and duplicate notify registration. Existing
-secret-rotation restarts remain consumer-owned.
+Use `settings.plugins` in place of the fleet plugin registry. For state outside
+`/var/lib`, bind the existing directory into the native `stateDir` for the
+service, preserve its account, and leave backups pointed at the real directory.
+Verify against copied state before switching production.
