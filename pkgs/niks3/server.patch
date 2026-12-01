@@ -1,0 +1,98 @@
+From ff080affde391243abe5da2b46b09737102d9e62 Mon Sep 17 00:00:00 2001
+From: Shrub24 <saurabhj@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 15:01:01 +0000
+Subject: [PATCH] Leave paths signed by upstream keys to that upstream
+
+The server advertises --upstream-keys (NIKS3_UPSTREAM_KEYS) through
+/api/cache-config. Pushers drop closure members signed by one of them
+before uploading, and record no GC reference to them, so a cache that
+sits behind cache.nixos.org stores only what it built. Narinfos keep the
+full References, so Nix fetches the dropped paths from the upstream.
+Top-level paths are always uploaded, so a pin still names a closure.
+---
+ server/cache_config.go | 1 +
+ server/main.go         | 9 +++++++++
+ server/server.go       | 7 +++++++
+ 3 files changed, 17 insertions(+)
+
+diff --git a/server/cache_config.go b/server/cache_config.go
+index dfc1d30..f33616b 100644
+--- a/server/cache_config.go
++++ b/server/cache_config.go
+@@ -22,6 +22,7 @@ func (s *Service) CacheConfigHandler(w http.ResponseWriter, r *http.Request) {
+ 		SubstituterURL: s.CacheURL,
+ 		PublicKeys:     make([]string, 0, len(s.SigningKeys)),
+ 		MaxNarSize:     s.MaxNarSize,
++		UpstreamKeys:   s.UpstreamKeys,
+ 		Pushes:         true,
+ 		BuildTraces:    true,
+ 	}
+diff --git a/server/main.go b/server/main.go
+index cf5bdfa..093e9ba 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -197,6 +197,7 @@ func parseArgs() (*options, error) {
+ 	var opts options
+ 
+ 	maxNarSize := ""
++	upstreamKeys := ""
+ 
+ 	dbFile := ""
+ 	s3AccessKeyPath := ""
+@@ -261,6 +262,8 @@ func parseArgs() (*options, error) {
+ 		"CA bundle for native mTLS client cert verification. Subjects are checked against --mtls-bound-subject")
+ 	flag.StringVar(&maxNarSize, "max-nar-size", getEnvOrDefault("NIKS3_MAX_NAR_SIZE", ""),
+ 		"Maximum uncompressed NAR size accepted for upload (e.g. 2G, 512M). Empty or 0 means unlimited")
++	flag.StringVar(&upstreamKeys, "upstream-keys", getEnvOrDefault("NIKS3_UPSTREAM_KEYS", ""),
++		"Comma-separated signing key names (e.g. cache.nixos.org-1) whose paths clients reference but do not upload")
+ 	registerBucketFlags(&opts)
+ 	flag.BoolVar(&opts.Debug, "debug", getEnvOrDefaultBool("NIKS3_DEBUG", false),
+ 		"Enable debug logging (may leak sensitive information)")
+@@ -307,6 +310,12 @@ func parseArgs() (*options, error) {
+ 		return nil, fmt.Errorf("invalid --max-nar-size: %w", err)
+ 	}
+ 
++	for key := range strings.SplitSeq(upstreamKeys, ",") {
++		if key = strings.TrimSpace(key); key != "" {
++			opts.UpstreamKeys = append(opts.UpstreamKeys, key)
++		}
++	}
++
+ 	var secret string
+ 
+ 	if secret, err = readSecretFile(s3AccessKeyPath); err != nil {
+diff --git a/server/server.go b/server/server.go
+index 7ec16a6..393fc6f 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -64,6 +64,9 @@ type options struct {
+ 	// upload. 0 means unlimited.
+ 	MaxNarSize uint64
+ 
++	// UpstreamKeys names signing keys whose paths clients do not upload.
++	UpstreamKeys []string
++
+ 	// CachePriority is advertised in nix-cache-info. Lower wins.
+ 	CachePriority int
+ 
+@@ -134,6 +137,9 @@ type Service struct {
+ 	// pending-closure creation. 0 means unlimited.
+ 	MaxNarSize uint64
+ 
++	// UpstreamKeys is advertised via /api/cache-config.
++	UpstreamKeys []string
++
+ 	// CachePriority is written to nix-cache-info. 0 means defaultCachePriority.
+ 	CachePriority int
+ 
+@@ -268,6 +274,7 @@ func runServer(opts *options) error {
+ 		CacheURL:                   opts.CacheURL,
+ 		ServerURL:                  opts.ServerURL,
+ 		MaxNarSize:                 opts.MaxNarSize,
++		UpstreamKeys:               opts.UpstreamKeys,
+ 		CachePriority:              opts.CachePriority,
+ 		AbortIncompleteUploadsDays: opts.AbortIncompleteUploadsDays,
+ 		GCTasks:                    NewGCTaskStore(),
+-- 
+2.56.0
+

@@ -1,7 +1,8 @@
 # Implementation packages for the mechanisms this repository owns. Owning the
 # mechanism means owning its code; consumers place it, bind policy, and never
 # reach into another repository for a package.
-_: {
+{ inputs, ... }:
+{
   perSystem =
     {
       config,
@@ -48,6 +49,7 @@ _: {
         inherit bifrost;
         bifrost-voyage-plugin = bifrostVoyagePlugin;
         flake-edit = pkgs.callPackage ../../pkgs/flake-edit { };
+        inherit (pkgs.callPackage ../../pkgs/niks3 { src = inputs.niks3; }) niks3;
         notify = pkgs.callPackage ../../pkgs/notify { };
         sops-bootstrap = pkgs.callPackage ../../pkgs/sops-bootstrap { };
       };
