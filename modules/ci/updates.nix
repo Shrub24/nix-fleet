@@ -78,6 +78,30 @@ let
           paths = map at adapter.files;
         };
 
+      reportStatus =
+        pkgs: repo:
+        "${lib.getExe pkgs.python3} ${../../pkgs/nixbot-update-publish/report_status.py} ${toString updates.notifications.port} ${
+          lib.escapeShellArg (updates.notifications.topic or "")
+        } ${lib.escapeShellArg repo}";
+
+      acceptanceEffect =
+        kind: transition:
+        {
+          primaryRepo,
+          pkgs,
+          effects,
+          ...
+        }:
+        effects.mkEffect {
+          name = "package-updates-${kind}";
+          secretsMap = lib.optionalAttrs (kind == "merged") { forge = "forge-read"; };
+          when = lib.optionalAttrs (transition != null) { inherit transition; };
+          effectScript = ''
+            ${reportStatus pkgs "${primaryRepo.owner}/${primaryRepo.name}"} event ${kind} \
+              ${lib.escapeShellArg updates.branch} ${lib.escapeShellArg (primaryRepo.branch or "main")}
+          '';
+        };
+
       updatesJob =
         {
           primaryRepo,
@@ -120,6 +144,20 @@ let
               report=$work/package-updates.json
               body=$work/package-updates.md
 
+              warn() {
+                printf 'package-updates: %s — %s\n' "$1" "$2" >&2
+                ${
+                  if updates.notifications.port == null then
+                    ":"
+                  else
+                    ''
+                      ${reportStatus pkgs "${primaryRepo.owner}/${primaryRepo.name}"} refresh "$1" "$2" ||
+                        echo "package-updates: notification delivery failed" >&2
+                    ''
+                }
+              }
+              trap 'warn "Update effect failed" "See the scheduled run log for the failed command."' ERR
+
               # The batch sees only the read-only token, which every updater
               # reads as GITHUB_TOKEN and nix as an access token; the token that
               # can push stays with the publish step.
@@ -139,22 +177,27 @@ let
               GITHUB_TOKEN=$forge NIX_CONFIG="access-tokens = github.com=$forge" \
                 ${perSystem.apps.update-all.program} --refresh-inputs --json "$report" --markdown "$body" || status=$?
               if [ ! -f "$report" ]; then
-                echo "package-updates: the batch wrote no report (exit $status)" >&2
+                warn "Update refresh failed" "The batch wrote no report (exit $status)."
                 exit 1
               fi
               outcome=$(jq -r .outcome "$report")
               echo "package-updates: outcome=$outcome (exit $status)"
+              failures=$(jq -r '[.failedInputs[]?.name, (.packages[]? | select(.status == "failed") | .name), (if .inputFailure then "flake input refresh" else empty end)] | join(", ")' "$report")
               # `partial` is proposable and names what failed; `aborted` carries no tree.
               case "$outcome" in
                 complete | partial) ;;
                 *)
-                  echo "package-updates: nothing proposable" >&2
+                  warn "Update refresh failed" "Outcome: $outcome. See the scheduled run log."
                   exit 1
                   ;;
               esac
 
               if [ -z "$(git status --porcelain)" ]; then
-                echo "package-updates: nothing to publish"
+                if [ "$outcome" = partial ]; then
+                  warn "Partial refresh; no proposal published" "Failed updates: $failures. See the scheduled run log."
+                  exit 1
+                fi
+                echo "package-updates: no changes"
                 exit 0
               fi
 
@@ -172,6 +215,10 @@ let
                 ${lib.escapeShellArg (primaryRepo.branch or "main")} \
                 ${lib.escapeShellArg updates.title} \
                 "$body"
+
+              if [ "$outcome" = partial ]; then
+                warn "Partial proposal published" "Failed updates: $failures. Acceptance is tracked on the update PR."
+              fi
             '';
           };
         };
@@ -210,6 +257,18 @@ let
           type = lib.types.bool;
           default = false;
           description = "Request auto-merge on the update pull request.";
+        };
+        notifications = {
+          port = lib.mkOption {
+            type = lib.types.nullOr lib.types.port;
+            default = null;
+            description = "Port of the nixbot controller's existing loopback notify listener; null disables notifications.";
+          };
+          topic = lib.mkOption {
+            type = lib.types.str;
+            default = "";
+            description = "Controller notify topic for update events; empty uses the controller default.";
+          };
         };
         identity = {
           name = lib.mkOption {
@@ -324,6 +383,13 @@ let
         ];
 
         ci.effects.onSchedule.package-updates = lib.mkIf updates.enable updatesJob;
+        ci.effects.onEvent = lib.mkIf (updates.enable && updates.notifications.port != null) {
+          build_finished = {
+            package-updates-blocked = acceptanceEffect "blocked" "broke";
+            package-updates-recovered = acceptanceEffect "recovered" "fixed";
+          };
+          pull_request_closed.package-updates-merged = acceptanceEffect "merged" null;
+        };
 
         perSystem =
           {

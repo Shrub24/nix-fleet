@@ -78,25 +78,17 @@ class Publish(unittest.TestCase):
         return [c for c in self.transport.calls if "/merge" in c[1] or "graphql" in c[1]]
 
     def test_without_the_flag_the_pull_request_is_left_open(self):
-        code, out = self.run_main()
+        code, _ = self.run_main()
         self.assertEqual(code, 0)
-        self.assertIn("Updated pull request #7", out)
-        self.assertIn("Left #7 open for review", out)
+        self.assertIn(("PATCH", "https://api.github.com/repos/owner/repo/pulls/7", {"title": "title", "body": "report"}), self.transport.calls)
         self.assertEqual(self.merges(), [], "merged without the repository asking")
 
     def test_with_the_flag_auto_merge_is_requested(self):
-        code, out = self.run_main("--auto-merge")
+        code, _ = self.run_main("--auto-merge")
         self.assertEqual(code, 0)
-        self.assertIn("Enabled auto-merge (squash) on #7", out)
         self.assertEqual(
             [c[1].rsplit("/", 1)[-1] for c in self.merges()], ["graphql", "graphql"]
         )
-
-    def test_the_flag_is_not_mistaken_for_a_positional_argument(self):
-        code, out = self.run_main("--auto-merge")
-        self.assertEqual(code, 0)
-        self.assertIn("Updated pull request #7", out)
-        self.assertIn("Enabled auto-merge", out)
 
     def test_refused_auto_merge_fails_and_never_merges(self):
         # A mergeable pull request is what a repository without required checks

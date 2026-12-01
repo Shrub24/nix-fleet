@@ -9,6 +9,7 @@ _: {
         hour = [ 3 ];
       };
       autoMerge = true;
+      notifications.port = 5555;
     };
   };
 }

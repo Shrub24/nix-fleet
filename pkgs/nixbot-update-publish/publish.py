@@ -133,11 +133,13 @@ def main(argv: list[str]) -> int:
         pull, created = open_pull_request(
             api, repo, f"{repo.split('/', 1)[0]}:{head}", base, title, body, token
         )
-        print(f"{'Opened' if created else 'Updated'} pull request #{pull['number']}")
+        link = pull.get("html_url") or f"#{pull['number']}"
+        print(f"{'Opened' if created else 'Updated'} proposal {link}", flush=True)
         if auto_merge:
             request_auto_merge(api, repo, pull, token)
         else:
-            print(f"Left #{pull['number']} open for review")
+            print(f"Manual merge for #{pull['number']}")
+        print("Proposal published; check acceptance on the pull request.")
     except (Failed, KeyError, OSError) as error:
         print(f"package-updates: {error}", file=sys.stderr)
         return 1
