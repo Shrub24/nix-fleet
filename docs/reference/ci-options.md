@@ -2,6 +2,23 @@
 
 Generated from the option declarations by `nix run .#write-ci-reference`; do not edit.
 
+## ci\.effects\.onEvent
+
+Effects keyed by nixbot event kind, then effect name, each a function of the same arguments returning an effect or null\.
+
+_Type:_
+attribute set of attribute set of function that evaluates to a(n) (null or raw value)
+
+_Default:_
+
+```nix
+{ }
+```
+
+_Declared by:_
+
+- [modules/ci/effects\.nix](../../modules/ci/effects.nix)
+
 ## ci\.effects\.onPush
 
 Effects under the `default` onPush job, each a function of
@@ -482,6 +499,40 @@ Which ecosystem’s lockfile to refresh within its declared ranges\.
 
 _Type:_
 one of “bun”, “cargo”, “npm”
+
+_Declared by:_
+
+- [modules/ci/updates\.nix](../../modules/ci/updates.nix)
+
+## ci\.updates\.notifications\.port
+
+Port of the nixbot controller’s existing loopback notify listener; null disables notifications\.
+
+_Type:_
+null or 16 bit unsigned integer; between 0 and 65535 (both inclusive)
+
+_Default:_
+
+```nix
+null
+```
+
+_Declared by:_
+
+- [modules/ci/updates\.nix](../../modules/ci/updates.nix)
+
+## ci\.updates\.notifications\.topic
+
+Controller notify topic for update events; empty uses the controller default\.
+
+_Type:_
+string
+
+_Default:_
+
+```nix
+""
+```
 
 _Declared by:_
 

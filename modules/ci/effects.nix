@@ -34,6 +34,11 @@ let
           default = { };
           description = "Schedule jobs, each a function of the same arguments returning `{ when; outputs.effects; }` or null.";
         };
+        onEvent = lib.mkOption {
+          type = lib.types.attrsOf effectType;
+          default = { };
+          description = "Effects keyed by nixbot event kind, then effect name, each a function of the same arguments returning an effect or null.";
+        };
       };
 
       config.flake.herculesCI =
@@ -54,6 +59,7 @@ let
           {
             onPush.${claims.pushJob}.outputs.effects = render cfg.effects.onPush;
             onSchedule = render cfg.effects.onSchedule;
+            onEvent = lib.mapAttrs (_: render) cfg.effects.onEvent;
           }
         );
     };

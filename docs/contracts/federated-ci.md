@@ -86,6 +86,22 @@ ci.effects.onPush.docs = { primaryRepo, effects, pkgs, ... }:
 | `cache-release`   | each pushed tag         | the same under `<name>-release-<tag>-<system>` (`/` in a tag becomes `-`)                                                                |
 | `package-updates` | `ci.updates.when`       | `update-all --refresh-inputs`; if the tree changed, push the branch and open or update one pull request                                  |
 
+### Update status and notifications
+
+The scheduled effect reports **refresh and publication**, not acceptance. A
+complete refresh with no diff is successful. A partial refresh with no diff is
+failed; a partial refresh with a diff can still publish, naming the failed
+updates. A successful publication links the proposal. Requesting GitHub
+auto-merge is not a merge, and the effect does not wait for checks.
+
+Set `ci.updates.notifications.port` to the nixbot controller's existing
+loopback notify port to get refresh warnings, current-head check failure and
+recovery transitions, and a merge notice with the proposal's changelog. Set
+`ci.updates.notifications.topic` only to override the controller's default
+route. No listener or notification credentials are provisioned by the CI module.
+The PR remains the acceptance record; closing it without merging does not send
+a merge notice.
+
 Retention has no changed-only guard: rerunning it repairs a missed upload. A failure
 on one system stops before the next. Generations shift only when the rolling pin
 moves, so a rerun keeps history; nothing deletes pins, since deletion needs the

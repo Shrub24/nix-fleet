@@ -163,7 +163,11 @@ in
               pkgs.bash
               pkgs.jq
             ];
-            effectScript = script "package-updates" update;
+            effectScript = script "package-updates" {
+              effectScript =
+                builtins.replaceStrings [ (lib.getExe update.publish) ] [ "publish" ]
+                  update.effectScript;
+            };
             inherit batchStub; # the script's reference to it lost its context
           }
           ''
@@ -189,6 +193,11 @@ in
             #!${pkgs.runtimeShell}
             [[ "$*" != "status --porcelain" || -z "''${DIRTY:-}" ]] || echo ' M flake.lock'
             SH
+            cat > bin/publish <<'SH'
+            #!${pkgs.runtimeShell}
+            [[ "$TOKEN" == push-token ]] || exit 1
+            echo published >> "$CALLS"
+            SH
             chmod +x bin/*
             export PATH="$PWD/bin:$PATH" CALLS="$PWD/calls"
             export NIXBOT_EFFECT_CHECKOUT="$PWD/checkout"
@@ -196,6 +205,7 @@ in
             printf '{"token":{"data":{"token":"push-token"}},"forge":{"data":{"token":"read-only"}}}' > "$HERCULES_CI_SECRETS_JSON"
             printf '{"outcome":"aborted"}' > aborted.json
             printf '{"outcome":"complete"}' > complete.json
+            printf '{"outcome":"partial","packages":[{"name":"alpha","status":"failed"}]}' > partial.json
 
             if BATCH_EXIT=2 REPORT_SRC=$PWD/aborted.json bash "$effectScript" 2>/dev/null; then
               echo 'the updater published an aborted batch' >&2; exit 1
@@ -208,10 +218,19 @@ in
               echo 'an unchanged tree must leave the branch alone' >&2; exit 1
             fi
 
+            : > "$CALLS"
+            if BATCH_EXIT=1 REPORT_SRC=$PWD/partial.json bash "$effectScript"; then
+              echo 'a partial refresh with nothing to propose must fail' >&2; exit 1
+            fi
+            if grep -q push "$CALLS"; then
+              echo 'a partial refresh with no changes must not push' >&2; exit 1
+            fi
+
             # The previous proposal's branch is still open: publishing must replace it.
             : > "$CALLS"
-            DIRTY=1 STALE_BRANCH=1 REPORT_SRC=$PWD/complete.json bash "$effectScript" 2>/dev/null || true
+            DIRTY=1 STALE_BRANCH=1 BATCH_EXIT=1 REPORT_SRC=$PWD/partial.json bash "$effectScript"
             grep -qx pushed "$CALLS" || { echo 'an existing update branch blocked the push' >&2; exit 1; }
+            grep -qx published "$CALLS" || { echo 'partial refresh did not publish its successful changes' >&2; exit 1; }
             touch "$out"
           '';
 
@@ -220,9 +239,11 @@ in
           {
             nativeBuildInputs = [ pkgs.python3 ];
             PUBLISH_SCRIPT = ../../pkgs/nixbot-update-publish/publish.py;
+            STATUS_SCRIPT = ../../pkgs/nixbot-update-publish/report_status.py;
           }
           ''
             python3 ${../../tests/ci/test_update_publish.py} -v
+            python3 ${../../tests/ci/test_update_status.py} -v
             touch "$out"
           '';
     };
