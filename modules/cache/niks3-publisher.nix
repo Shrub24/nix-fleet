@@ -5,7 +5,12 @@
 { inputs, ... }:
 {
   flake.modules.nixos.niks3-publisher =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       secretHelpers = import ../../lib/secrets.nix { inherit lib; };
 
@@ -57,6 +62,7 @@
         (lib.mkIf (cfg.serverUrl != null && tokenReady) {
           services.niks3-auto-upload = {
             enable = true;
+            package = (pkgs.callPackage ../../pkgs/niks3 { src = inputs.niks3; }).niks3-hook;
             inherit (cfg) serverUrl authTokenFile socketPath;
           };
 

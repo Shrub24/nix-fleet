@@ -58,8 +58,11 @@ let
         };
         niks3Package = lib.mkOption {
           type = lib.types.package;
-          default = inputs.niks3.packages.${config.ci.instance.system}.default;
-          defaultText = lib.literalMD "nix-fleet's niks3 input";
+          default =
+            (inputs.nixpkgs.legacyPackages.${config.ci.instance.system}.callPackage ../../pkgs/niks3 {
+              src = inputs.niks3;
+            }).niks3;
+          defaultText = lib.literalMD "nix-fleet's `packages.<system>.niks3`";
           description = "niks3 client used to push and pin.";
         };
       };

@@ -26,6 +26,7 @@
 
 ## C
 
+- [cache-upload.md](cache-upload.md) — why the fleet cache leaves cache.nixos.org paths to cache.nixos.org
 - [check-surface-trim.md](check-surface-trim.md) — what a check must own, the leaf-registry decision, and the removed checks
 
 ## D

@@ -118,7 +118,7 @@ _Type:_
 package
 
 _Default:_
-nix-fleet’s niks3 input
+nix-fleet’s `packages.<system>.niks3`
 
 _Declared by:_
 

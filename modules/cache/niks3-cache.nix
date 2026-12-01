@@ -2,10 +2,17 @@
 # publication/backup behavior belong to the consumer. S3 coordinates and the
 # public cache URL fail closed when unbound. Consumer requirement:
 # sops-nix.nixosModules.sops and the upstream niks3 module.
-_: {
+{ inputs, ... }:
+{
   flake.modules.nixos.niks3-cache =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
+      niks3 = pkgs.callPackage ../../pkgs/niks3 { src = inputs.niks3; };
       secretHelpers = import ../../lib/secrets.nix { inherit lib; };
 
       cfg = config.services.niks3-cache;
@@ -62,6 +69,16 @@ _: {
     in
     {
       options.services.niks3-cache = {
+        upstreamKeys = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ "cache.nixos.org-1" ];
+          description = ''
+            Signing key names whose paths pushers leave to that upstream cache: the
+            cache stores and pins only what it built or fetched elsewhere, and its
+            narinfos still reference the upstream paths.
+          '';
+        };
+
         s3 = {
           endpoint = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
@@ -269,6 +286,8 @@ _: {
 
         services.niks3 = {
           enable = true;
+          package = niks3.niks3;
+          serverPackage = niks3.niks3-server;
           inherit (cfg) httpAddr;
 
           database.createLocally = true;
@@ -353,6 +372,7 @@ _: {
           );
 
         systemd.services.niks3 = {
+          environment.NIKS3_UPSTREAM_KEYS = lib.concatStringsSep "," cfg.upstreamKeys;
           after = lib.mkAfter [ "sops-nix.service" ];
           wants = lib.mkAfter [ "sops-nix.service" ];
         };

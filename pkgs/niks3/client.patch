@@ -1,0 +1,109 @@
+From ff080affde391243abe5da2b46b09737102d9e62 Mon Sep 17 00:00:00 2001
+From: Shrub24 <saurabhj@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 15:01:01 +0000
+Subject: [PATCH] Leave paths signed by upstream keys to that upstream
+
+The server advertises --upstream-keys (NIKS3_UPSTREAM_KEYS) through
+/api/cache-config. Pushers drop closure members signed by one of them
+before uploading, and record no GC reference to them, so a cache that
+sits behind cache.nixos.org stores only what it built. Narinfos keep the
+full References, so Nix fetches the dropped paths from the upstream.
+Top-level paths are always uploaded, so a pin still names a closure.
+---
+ client/upload.go | 56 ++++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 50 insertions(+), 6 deletions(-)
+
+diff --git a/client/upload.go b/client/upload.go
+index 2533916..fa80871 100644
+--- a/client/upload.go
++++ b/client/upload.go
+@@ -14,6 +14,7 @@ import (
+ 	"strings"
+ 	"time"
+ 
++	"github.com/Mic92/niks3/api"
+ 	"golang.org/x/sync/errgroup"
+ )
+ 
+@@ -130,6 +131,11 @@ func PrepareClosures(topLevelPaths []string, pathInfos map[string]*PathInfo, rea
+ 		var references []string
+ 
+ 		for _, ref := range pathInfo.References {
++			// A path left to an upstream cache has no object here to keep.
++			if _, ok := pathInfos[ref]; !ok {
++				continue
++			}
++
+ 			refHash, err := GetStorePathHash(ref)
+ 			if err != nil {
+ 				return nil, fmt.Errorf("getting reference hash: %w", err)
+@@ -269,6 +275,39 @@ func computeClosureMembership(topLevelPaths []string, pathInfos map[string]*Path
+ 	return closureMembership
+ }
+ 
++// dropUpstreamPaths removes closure members signed by one of upstreamKeys.
++// Their references stay in the narinfos, so Nix fetches them from that
++// upstream. Top-level paths are kept, so a pin always names a pushed closure.
++func dropUpstreamPaths(topLevelPaths []string, pathInfos map[string]*PathInfo, upstreamKeys []string) map[string]*PathInfo {
++	if len(upstreamKeys) == 0 {
++		return pathInfos
++	}
++
++	kept := make(map[string]*PathInfo, len(pathInfos))
++
++	for path, info := range pathInfos {
++		if slices.Contains(topLevelPaths, path) || !signedBy(info.Signatures, upstreamKeys) {
++			kept[path] = info
++		}
++	}
++
++	if dropped := len(pathInfos) - len(kept); dropped > 0 {
++		slog.Info(fmt.Sprintf("Leaving %d paths to upstream caches", dropped))
++	}
++
++	return kept
++}
++
++func signedBy(signatures, keys []string) bool {
++	for _, sig := range signatures {
++		if name, _, ok := strings.Cut(sig, ":"); ok && slices.Contains(keys, name) {
++			return true
++		}
++	}
++
++	return false
++}
++
+ // skippedUploads counts store paths (and their uncompressed NAR bytes)
+ // dropped by filterOversizedClosures.
+ type skippedUploads struct {
+@@ -660,15 +699,20 @@ func (c *Client) pushPathsOnce(ctx context.Context, args []string) ([]string, ma
+ 		closurePaths = append(closurePaths, storePath)
+ 	}
+ 
+-	// Skip closures containing paths larger than the server's max NAR size.
+-	var maxNarSize uint64
++	cfg, err := c.GetCacheConfig(ctx)
++	if err != nil {
++		slog.Warn("Failed to fetch cache config, uploading everything without size limit", "error", err)
+ 
+-	if cfg, err := c.GetCacheConfig(ctx); err != nil {
+-		slog.Warn("Failed to fetch cache config, uploading without size limit", "error", err)
+-	} else {
+-		maxNarSize = cfg.MaxNarSize
++		cfg = &api.CacheConfig{}
+ 	}
+ 
++	// Leave paths an upstream cache serves to it, before the size filter, so
++	// an upstream path never makes a closure oversized.
++	pathInfos = dropUpstreamPaths(resolvedPaths, pathInfos, cfg.UpstreamKeys)
++
++	// Skip closures containing paths larger than the server's max NAR size.
++	maxNarSize := cfg.MaxNarSize
++
+ 	var skipped skippedUploads
+ 
+ 	resolvedPaths, pathInfos, skipped = filterOversizedClosures(resolvedPaths, pathInfos, maxNarSize)
+-- 
+2.56.0
+

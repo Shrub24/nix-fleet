@@ -35,6 +35,9 @@ fact, so no repository restates its coordinates and none depends on the operator
   and the instance's read-only `forge-read` token for lookups.
 - **Retention is pins.** The cache collects an unpinned closure after
   `services.niks3-cache.gc.olderThan`; what outlives that is what a pin names.
+  Paths signed by `services.niks3-cache.upstreamKeys` (default
+  `cache.nixos.org-1`) are never uploaded or pinned; Nix fetches them from that
+  upstream.
 
 ## The interface
 

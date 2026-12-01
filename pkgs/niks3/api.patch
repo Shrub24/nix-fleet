@@ -1,0 +1,33 @@
+From ff080affde391243abe5da2b46b09737102d9e62 Mon Sep 17 00:00:00 2001
+From: Shrub24 <saurabhj@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 15:01:01 +0000
+Subject: [PATCH] Leave paths signed by upstream keys to that upstream
+
+The server advertises --upstream-keys (NIKS3_UPSTREAM_KEYS) through
+/api/cache-config. Pushers drop closure members signed by one of them
+before uploading, and record no GC reference to them, so a cache that
+sits behind cache.nixos.org stores only what it built. Narinfos keep the
+full References, so Nix fetches the dropped paths from the upstream.
+Top-level paths are always uploaded, so a pin still names a closure.
+---
+ api/types.go | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/api/types.go b/api/types.go
+index 438a73b..1082621 100644
+--- a/api/types.go
++++ b/api/types.go
+@@ -97,6 +97,10 @@ type CacheConfig struct {
+ 	// accepts. Clients skip closures containing larger paths. 0 means unlimited.
+ 	MaxNarSize uint64 `json:"max_nar_size,omitempty"`
+ 
++	// UpstreamKeys names signing keys whose paths are left to that upstream
++	// cache: clients reference them but do not upload them.
++	UpstreamKeys []string `json:"upstream_keys,omitempty"`
++
+ 	// Pushes is true if the server has POST /api/pushes. Older servers omit it.
+ 	Pushes bool `json:"pushes,omitempty"`
+ 
+-- 
+2.56.0
+
