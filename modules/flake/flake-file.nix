@@ -44,17 +44,11 @@
     };
     niks3 = {
       url = "github:Mic92/niks3";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
-        treefmt-nix.follows = "treefmt-nix";
-      };
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     nixbot = {
       url = "github:Mic92/nixbot";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
-        treefmt-nix.follows = "treefmt-nix";
-      };
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     fast-nix-gc = {
       url = "github:Mic92/fast-nix-gc";
