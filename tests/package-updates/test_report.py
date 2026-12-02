@@ -86,7 +86,7 @@ HEADING = "## Package updates"
 CURRENT = "No registered package has a newer stable release; every pin is current."
 FOOTER = (
     "Refresh is not acceptance: this pull request is accepted only when the "
-    "repository's declared checks pass. The `ci` workflow runs them on this pull request."
+    "repository's declared checks pass."
 )
 
 
