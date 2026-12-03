@@ -28,13 +28,13 @@
 
 let
   # transports/version at the pinned revision.
-  version = "2.7.0";
+  version = "2.8.0";
 
   src = fetchFromGitHub {
     owner = "maximhq";
     repo = "bifrost";
-    rev = "d979e72f205e5ae445002af5cd60d37ee09d22da"; # tag transports/v2.7.0
-    hash = "sha256-kmN3bV5QX1tClb7p7qz6UNOydzBC0tcRZLeNAs0Dt/s=";
+    rev = "310ffd6e4a27231083399c5f206b5ef8265f95e4"; # tag transports/v2.8.0
+    hash = "sha256-Gse5xgnkLjdq6Vsrl3bkEOmRDS3ud9JpqVRnkk+NDDU=";
   };
 
   # The two subtrees the binary is made of, split out of the fetched monorepo
@@ -65,7 +65,7 @@ let
     src = transportsSrc;
 
     # Locked module cache for the pinned go.mod/go.sum.
-    vendorHash = "sha256-OcyxjGlIHaOsQYzAwhPOEb5TWl+wfIk7DWDbE2Y/OrU=";
+    vendorHash = "sha256-R14F3EEz1YMZy/DEH/oQIFsM9HTKyixCBmtPDwA3FWM=";
 
     # go-sqlite3 compiles the SQLite amalgamation it carries, so CGO is
     # required and no SQLite build input is needed.
