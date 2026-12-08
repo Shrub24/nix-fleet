@@ -1,8 +1,8 @@
-"""Flake input refresh: branch inputs, registry refusals and report sections.
+"""Flake input refresh: the lock refresh, registry refusals and report sections.
 
 These tests need no jj and no network: ``nix`` is a fixture that rewrites the
-named inputs' revisions in ``flake.lock`` and records its arguments. Tag inputs
-are covered by test_tags.py.
+named inputs' revisions in ``flake.lock`` (every root input when none is named)
+and records its arguments. Release-tag moves are covered by test_tags.py.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from package_updates.input_policy import Override
+from package_updates.release_tags import Override
 from package_updates.report import FAILED, PARTIAL, Entry, InputEntry, Report, input_bullet
 from package_updates.runner import UpdateError, _refresh, load_registry, lock_refresh
 
@@ -28,10 +28,13 @@ with open(os.environ["FIXTURE_NIX_CALLS"], "a") as calls:
     calls.write(" ".join(args) + "\\n")
 if os.environ.get("FIXTURE_NIX_FAIL"):
     sys.exit(3)
+if args[:2] == ["eval", "--impure"]:
+    print("{{}}")
 if args[:2] == ["flake", "update"]:
     lock = pathlib.Path("flake.lock")
     data = json.loads(lock.read_text())
-    for name in args[2:]:
+    roots = [name for name, node in data["nodes"]["root"]["inputs"].items() if isinstance(node, str)]
+    for name in args[2:] or roots:
         data["nodes"][name]["locked"]["rev"] = "{new}"
     lock.write_text(json.dumps(data))
 """
@@ -65,7 +68,7 @@ class LockRefreshTest(unittest.TestCase):
     def test_package_only_runs_leave_the_lock_alone(self):
         self.assertIsNone(lock_refresh([], False))
 
-    def test_the_scheduled_run_moves_every_input_by_its_policy(self):
+    def test_the_scheduled_run_moves_every_input(self):
         self.assertEqual(lock_refresh([], True), [])
 
     def test_explicit_inputs_win_over_the_producer_flag(self):
@@ -81,11 +84,6 @@ class RegistryValidationTest(unittest.TestCase):
         path.write_text(json.dumps({"system": "x86_64-linux", "registered": [], "available": [], **document}))
         return {"PACKAGE_UPDATES_REGISTRY": str(path)}
 
-    def test_a_fixed_input_without_a_reason_is_refused_by_name(self):
-        environ = self.registry({"inputs": {"nixpkgs": {"version": "fixed", "reason": "  "}}})
-        with self.assertRaisesRegex(UpdateError, "input 'nixpkgs' is fixed without a reason"):
-            load_registry(environ)
-
     def test_a_version_regex_needs_exactly_one_capture_group(self):
         for regex in ("v.*", "(v)(.*)"):
             environ = self.registry({"inputs": {"hermes": {"versionRegex": regex}}})
@@ -97,19 +95,19 @@ class RegistryValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(UpdateError, "write set for 'alpha' needs a non-empty reason"):
             load_registry(environ)
 
-    def test_declared_write_sets_and_input_policy_reach_the_registry(self):
+    def test_declared_write_sets_and_tag_regexes_reach_the_registry(self):
         registry = load_registry(
             self.registry(
                 {
                     "writeSets": {"alpha": {"paths": ["pkgs/alpha", "lib/shared.nix"], "reason": "shared"}},
-                    "inputs": {"nixpkgs": {"version": "fixed", "reason": "held", "file": "flake.nix"}},
+                    "inputs": {"nixpkgs": {"versionRegex": "nixos-(.*)", "file": "flake.nix"}},
                     "writeFlake": "/nix/store/write-flake",
                 }
             )
         )
         self.assertEqual(registry.write_sets, {"alpha": ("pkgs/alpha", "lib/shared.nix")})
         self.assertEqual(
-            registry.input_overrides, {"nixpkgs": Override("fixed", None, "held", "flake.nix")}
+            registry.input_overrides, {"nixpkgs": Override("nixos-(.*)", "flake.nix")}
         )
         self.assertEqual(registry.write_flake, "/nix/store/write-flake")
 
@@ -147,38 +145,33 @@ class RefreshTest(unittest.TestCase):
     def refresh(self, requested, overrides):
         return _refresh(requested, overrides, self.root, None)
 
-    def test_a_fixed_input_keeps_its_locked_revision(self):
-        held = {"nixpkgs": Override("fixed", reason="upstream held")}
-        entries, failed, failure = self.refresh([], held)
+    def test_one_lock_refresh_moves_every_input(self):
+        entries, failed, failure = self.refresh([], {})
 
         self.assertEqual((failed, failure), ({}, None))
-        self.assertEqual(self.calls.read_text().splitlines(), ["flake update niks3 sops-nix"])
-        self.assertEqual(self.revisions()["nixpkgs"], OLD)
-        self.assertEqual(self.revisions()["niks3"], NEW)
-        self.assertEqual([entry.name for entry in entries], ["niks3", "sops-nix"])
+        self.assertEqual(self.calls.read_text().splitlines()[0], "flake update")
+        self.assertEqual([entry.name for entry in entries], ["niks3", "nixpkgs", "sops-nix"])
         self.assertEqual(entries[0].compare, f"https://github.com/fixture/niks3/compare/{OLD}...{NEW}")
 
-    def test_an_explicit_request_moves_a_fixed_input(self):
-        held = {"nixpkgs": Override("fixed", reason="upstream held")}
-        entries, _, failure = self.refresh(["nixpkgs"], held)
+    def test_a_declared_input_that_follows_another_flake_is_not_refused(self):
+        # A consumer declares the inputs it shares with nix-fleet as follows; the
+        # registry lists them like any other declaration.
+        lock = json.loads((self.root / "flake.lock").read_text())
+        lock["nodes"]["root"]["inputs"]["flake-parts"] = ["nix-fleet", "flake-parts"]
+        (self.root / "flake.lock").write_text(json.dumps(lock))
+
+        entries, failed, failure = self.refresh([], {"flake-parts": Override(file="flake.nix")})
+
+        self.assertEqual((failed, failure), ({}, None))
+        self.assertEqual([entry.name for entry in entries], ["niks3", "nixpkgs", "sops-nix"])
+
+    def test_an_explicit_request_moves_only_the_named_inputs(self):
+        entries, _, failure = self.refresh(["niks3"], {})
 
         self.assertIsNone(failure)
-        self.assertEqual([entry.name for entry in entries], ["nixpkgs"])
-        self.assertEqual(self.revisions()["nixpkgs"], NEW)
-
-    def test_everything_fixed_runs_no_nix_at_all(self):
-        # `nix flake update` with no names would move every input.
-        held = {name: Override("fixed", reason="held") for name in ("nixpkgs", "niks3", "sops-nix")}
-        self.assertEqual(self.refresh([], held), ([], {}, None))
-        self.assertFalse(self.calls.exists())
-
-    def test_a_policy_naming_no_input_is_refused_by_name(self):
-        _, _, failure = self.refresh([], {"gone": Override("fixed", reason="stale")})
-        self.assertEqual(failure, "input policy names no flake input: gone")
-
-    def test_an_unknown_request_is_refused_by_name(self):
-        _, _, failure = self.refresh(["nope"], {})
-        self.assertEqual(failure, "not a flake input: nope")
+        self.assertEqual(self.calls.read_text().splitlines()[0], "flake update niks3")
+        self.assertEqual([entry.name for entry in entries], ["niks3"])
+        self.assertEqual(self.revisions()["nixpkgs"], OLD)
 
     def test_a_failing_refresh_is_named_and_leaves_the_lock_unchanged(self):
         os.environ["FIXTURE_NIX_FAIL"] = "1"

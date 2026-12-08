@@ -28,12 +28,12 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="INPUT",
-        help="move this flake input before the packages (repeatable; moves a fixed input too)",
+        help="move this flake input before the packages (repeatable)",
     )
     parser.add_argument(
         "--refresh-inputs",
         action="store_true",
-        help="move every flake input by its version policy before the packages (the scheduled run)",
+        help="move every flake input, release tags to their latest release, before the packages (the scheduled run)",
     )
     parser.add_argument(
         "--json",

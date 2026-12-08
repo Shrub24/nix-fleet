@@ -1,15 +1,16 @@
-"""Flake input version policy: decide how each input moves, and move tags.
+"""Move release-tag pins after the lock refresh.
 
-A ``branch`` input refreshes its lock entry. A ``stable`` or ``unstable`` input
-is pinned to a release tag: flake-edit chooses the new tag on a scratch copy of
-``flake.nix``, the new reference is written to the one file in this repository
-that declares the input, and ``flake.nix`` is regenerated where flake-file
-renders it. A ``fixed`` input moves only on an explicit request.
+``nix flake update`` re-locks a tag pin at the same tag, so flake-edit chooses
+the newer release on a scratch copy of ``flake.nix``; flake-edit itself skips
+refs that are not versions. The new reference is written to the one file in
+this repository that declares the input, and ``flake.nix`` is regenerated where
+flake-file renders it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,24 +20,22 @@ from pathlib import Path
 
 from .flake_update import LOCK, FlakeUpdateError, apply
 
-STABLE = "stable"
-UNSTABLE = "unstable"
-BRANCH = "branch"
-FIXED = "fixed"
-POLICIES = (STABLE, UNSTABLE, BRANCH, FIXED)
+# flake-edit logs to a file unless CI is set. Its per-input lookup errors are how a
+# failed lookup is told apart from an input that is current or not a release pin;
+# other targets log each unparseable tag of a repository, which is not a failure.
+_FLAKE_EDIT_ENV = {"CI": "1", "FE_LOG": "off,flake_edit::forge::update=error"}
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class PolicyError(Exception):
-    """A named refusal of the registry's input policy. Nothing has run."""
+    """A named refusal of a tag regex or a tag move."""
 
 
 @dataclass(frozen=True)
 class Override:
-    """An input's declared policy, as the module renders it."""
+    """An input's declared tag selection and declaring file, as the module renders it."""
 
-    version: str | None = None
     version_regex: str | None = None
-    reason: str | None = None
     file: str | None = None
 
 
@@ -65,19 +64,10 @@ class TagMove:
 
 
 def load_overrides(data: dict) -> dict[str, Override]:
-    """Read the registry's ``inputs``, refusing invalid policy by name."""
+    """Read the registry's ``inputs``, refusing an invalid regex by name."""
     overrides = {}
     for name, entry in data.items():
-        override = Override(
-            version=entry.get("version"),
-            version_regex=entry.get("versionRegex"),
-            reason=entry.get("reason"),
-            file=entry.get("file"),
-        )
-        if override.version is not None and override.version not in POLICIES:
-            raise PolicyError(f"input '{name}' has unknown version policy '{override.version}'")
-        if override.version == FIXED and not (override.reason or "").strip():
-            raise PolicyError(f"input '{name}' is fixed without a reason")
+        override = Override(version_regex=entry.get("versionRegex"), file=entry.get("file"))
         if override.version_regex is not None:
             try:
                 groups = re.compile(override.version_regex).groups
@@ -91,77 +81,6 @@ def load_overrides(data: dict) -> dict[str, Override]:
 
 def _original(lock: dict, node: str) -> dict:
     return lock["nodes"].get(node, {}).get("original", {})
-
-
-def remote(original: dict) -> str | None:
-    """The git remote an input's reference names, or None for other kinds."""
-    kind = original.get("type")
-    if kind == "github":
-        return f"https://github.com/{original['owner']}/{original['repo']}"
-    if kind == "git":
-        return original.get("url")
-    return None
-
-
-def _is_tag(url: str, ref: str, runner=subprocess.run) -> bool:
-    result = runner(
-        ["git", "ls-remote", "--exit-code", "--tags", url, f"refs/tags/{ref}"],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode == 0:
-        return True
-    if result.returncode == 2:
-        return False
-    raise PolicyError(f"cannot list tags of {url}: {result.stderr.strip()}")
-
-
-def derive(original: dict, runner=subprocess.run) -> str:
-    """The policy an input's locked reference implies.
-
-    A ``rev`` is a deliberate pin. A ref that is a version-shaped tag on its
-    remote is a release pin; anything else (a branch, no ref, a tag that is not
-    a version) is refreshed in place. ``nixos-25.11`` looks like a version and is
-    a branch, which is why the remote is asked rather than the name read.
-    """
-    if original.get("rev"):
-        return FIXED
-    ref = original.get("ref")
-    url = remote(original)
-    if not ref or url is None or not any(c.isdigit() for c in ref):
-        return BRANCH
-    return STABLE if _is_tag(url, ref, runner) else BRANCH
-
-
-def classify(
-    lock: dict,
-    nodes: dict[str, str],
-    overrides: dict[str, Override],
-    requested: list[str],
-    runner=subprocess.run,
-) -> dict[str, str]:
-    """Return each input to move and its policy, or refuse by name.
-
-    An explicit request moves the named inputs by their derived policy, a
-    ``fixed`` override included: that is how a held input is moved once its
-    upstream is fixed. A policy for an input the lock does not have is stale
-    configuration and is refused rather than ignored.
-    """
-    stale = sorted(set(overrides) - set(nodes))
-    if stale:
-        raise PolicyError(f"input policy names no flake input: {', '.join(stale)}")
-    if requested:
-        unknown = sorted(set(requested) - set(nodes))
-        if unknown:
-            raise PolicyError(f"not a flake input: {', '.join(unknown)}")
-        return {name: derive(_original(lock, nodes[name]), runner) for name in sorted(set(requested))}
-    policies = {}
-    for name in sorted(nodes):
-        declared = overrides.get(name, Override()).version
-        policy = declared or derive(_original(lock, nodes[name]), runner)
-        if policy != FIXED:
-            policies[name] = policy
-    return policies
 
 
 def declared_urls(flake: Path) -> dict[str, str]:
@@ -188,44 +107,38 @@ def _ref(url: str) -> str:
     return url.split("?", 1)[0].rstrip("/").split("/")[-1]
 
 
-def _config(overrides: dict[str, Override], policies: dict[str, str]) -> str:
-    """flake-edit's per-input selection, as TOML; JSON strings are TOML strings."""
+def _config(overrides: dict[str, Override]) -> str:
+    """flake-edit's per-input tag regexes, as TOML; JSON strings are TOML strings."""
     rows = []
-    for name, policy in sorted(policies.items()):
-        override = overrides.get(name, Override())
-        rows.append(f"[update.inputs.{json.dumps(name)}]")
+    for name, override in sorted(overrides.items()):
         if override.version_regex is not None:
+            rows.append(f"[update.inputs.{json.dumps(name)}]")
             rows.append(f"version_regex = {json.dumps(override.version_regex)}")
-        rows.append(f"prerelease = {'true' if policy == UNSTABLE else 'false'}")
     return "\n".join(rows) + "\n"
 
 
 def resolve(
     root: Path,
     overrides: dict[str, Override],
-    policies: dict[str, str],
+    names: list[str],
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Choose each tag input's new URL with flake-edit, on a scratch copy.
+    """Ask flake-edit for each input's newer release, on a scratch copy.
 
-    Returns ``(moved, failed)``: input name to new URL, and to the reason no
-    version was chosen. flake-edit reports an unchanged input on stdout and
-    logs a failed lookup without failing, so an input with neither a status
-    line nor a new URL has failed.
+    Returns ``(moved, failed)``: input name to new URL, and to the reason the
+    lookup failed. An input flake-edit leaves alone without an error is current
+    or not a release pin.
     """
-    tagged = {name: policy for name, policy in policies.items() if policy in (STABLE, UNSTABLE)}
-    if not tagged:
-        return {}, {}
     executable = shutil.which("flake-edit")
     if executable is None:
-        return {}, {name: "flake-edit not found on PATH" for name in tagged}
+        return {}, {name: "flake-edit not found on PATH" for name in names}
     moved, failed = {}, {}
     with tempfile.TemporaryDirectory(prefix="update-tags-") as scratch:
         flake = Path(scratch) / "flake.nix"
         shutil.copyfile(root / "flake.nix", flake)
         config = Path(scratch) / "flake-edit.toml"
-        config.write_text(_config(overrides, tagged), encoding="utf-8")
+        config.write_text(_config(overrides), encoding="utf-8")
         before = declared_urls(flake)
-        for name in sorted(tagged):
+        for name in names:
             result = subprocess.run(
                 [
                     executable,
@@ -241,15 +154,18 @@ def resolve(
                 ],
                 capture_output=True,
                 text=True,
+                env={**os.environ, **_FLAKE_EDIT_ENV},
             )
-            after = declared_urls(flake).get(name)
-            if result.returncode == 0 and after and after != before.get(name):
-                moved[name] = after
-            elif result.returncode == 0 and f"{name} is already on the latest version" in result.stdout:
+            errors = [
+                line for line in _ANSI.sub("", result.stderr).splitlines() if "ERROR" in line
+            ]
+            if result.returncode != 0 or errors:
+                reason = errors or (result.stderr or result.stdout).strip().splitlines()
+                failed[name] = reason[-1].strip() if reason else "flake-edit failed"
                 continue
-            else:
-                reason = (result.stderr or result.stdout).strip().splitlines()
-                failed[name] = reason[-1] if reason else "flake-edit chose no version"
+            after = declared_urls(flake).get(name)
+            if after and after != before.get(name):
+                moved[name] = after
     return moved, failed
 
 
@@ -295,20 +211,23 @@ def restore(originals: dict[Path, str]) -> None:
 def move_tags(
     root: Path,
     overrides: dict[str, Override],
-    policies: dict[str, str],
+    names: list[str],
     lock: dict,
     nodes: dict[str, str],
     write_flake: str | None,
 ) -> tuple[list[TagMove], dict[str, str]]:
-    """Move every tag input that has a newer release; return moves and failures.
+    """Move every named input that has a newer release; return moves and failures.
 
-    Each move is written and relocked on its own, so an input whose new release
-    cannot be locked is restored without holding back the others.
+    Only inputs with a URL in ``flake.nix`` are asked; a ``follows`` has none
+    and moves with what it follows. Each move is written and relocked
+    on its own, so an input whose new release cannot be locked is restored
+    without holding back the others.
     """
-    if not any(policy in (STABLE, UNSTABLE) for policy in policies.values()):
-        return [], {}
     old = declared_urls(root / "flake.nix")
-    chosen, failed = resolve(root, overrides, policies)
+    candidates = sorted(name for name in names if isinstance(old.get(name), str))
+    if not candidates:
+        return [], {}
+    chosen, failed = resolve(root, overrides, candidates)
     moves = []
     for name in sorted(chosen):
         lockfile = root / LOCK

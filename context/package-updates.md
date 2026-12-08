@@ -267,7 +267,8 @@ without CI. None exists, and the update effect is what runs it.
 
 **Id:** 21713763-f5e2-4d43-8a61-7db01a6756b1
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 8b3a1069-2c65-40dc-b1a3-bb65baff7038
 **Evidence:** confirmed
 **Source:** design conversation, 2026-11-19; `openspec/changes/unify-ci-surface/design.md`
 **See:** package-updates.md#the-producer-owns-the-flake-lock-and-the-package-pins — ff7db418-75dc-41b9-b8b0-a4b019125ba7 — as of 2026-11-20
@@ -300,6 +301,35 @@ builds unreleased code.
 **Consequence:** a repository without flake-file has no declaration to carry an
 override and follows the derived default. Tag-vs-branch is asked of the remote
 because a name such as `nixos-25.11` looks like a version and is a branch.
+
+## Flake inputs move with one lock refresh; only release tags move after it
+
+**Id:** 8b3a1069-2c65-40dc-b1a3-bb65baff7038
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** nixbot effect logs 433, 434, 482, 483 (2026-12-03, 2026-12-07); design conversation, 2026-12-09
+**See:** package-updates.md#flake-inputs-move-by-a-policy-on-their-declaration — 21713763-f5e2-4d43-8a61-7db01a6756b1 — as of 2026-12-09
+
+The scheduled run moves every input with one `nix flake update`, then moves
+release-tag pins through flake-edit. An input's only declaration is
+`update.versionRegex`; an input is held by pinning a `rev` in its URL. The four
+policies, `update.version` and `update.reason` are removed.
+
+**Reason:** across nix-fleet, nix-homelab and nix-dotfiles the policies were unused:
+the one override was a tag regex, and every held input was already a `rev` pin, which
+`nix flake update` cannot move. Sorting each input into a policy first added a
+validation that refused registry entries for inputs a consumer declares as
+`follows = "nix-fleet/<name>"`, which have no lock node of their own; every consumer's
+input refresh failed on that from the first scheduled run after adoption, and no
+input moved for a week.
+
+**Rejected alternative:** keeping the policies and exempting `follows` inputs from the
+stale check. It repairs the symptom and keeps a classification nothing uses.
+
+**Consequence:** a branch-tracking input cannot be held without editing its URL to a
+`rev`. flake-edit also moves a stable release channel such as `nixos-25.11`; no
+fleet repository pins one.
 
 ## flake-edit chooses tag moves, patched here until upstream
 

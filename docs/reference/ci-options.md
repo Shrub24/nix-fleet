@@ -583,7 +583,7 @@ _Declared by:_
 
 ## flake-file\.inputs\.\<name>\.update
 
-How the scheduled update moves this input (`flakeModules.ci`)\.
+Which release tags the scheduled update moves this input to (`flakeModules.ci`)\.
 
 _Type:_
 submodule
@@ -598,50 +598,14 @@ _Declared by:_
 
 - [modules/ci/inputs\.nix](../../modules/ci/inputs.nix)
 
-## flake-file\.inputs\.\<name>\.update\.reason
-
-Why the input is `fixed`; required for `fixed`\.
-
-_Type:_
-null or string
-
-_Default:_
-
-```nix
-null
-```
-
-_Declared by:_
-
-- [modules/ci/inputs\.nix](../../modules/ci/inputs.nix)
-
-## flake-file\.inputs\.\<name>\.update\.version
-
-How the scheduled update moves this input\. `stable` follows the
-repository’s latest release, else its highest release tag of the same
-prefix; `unstable` admits pre-releases; `branch` moves the lock to the
-ref’s current head; `fixed` never moves on schedule\. `null` derives
-the policy from the locked ref: a tag is `stable`, a branch or no ref
-is `branch`, a `rev` is `fixed`\.
-
-_Type:_
-null or one of “stable”, “unstable”, “branch”, “fixed”
-
-_Default:_
-
-```nix
-null
-```
-
-_Declared by:_
-
-- [modules/ci/inputs\.nix](../../modules/ci/inputs.nix)
-
 ## flake-file\.inputs\.\<name>\.update\.versionRegex
 
-Only tags this matches are candidates, and its one capture group is the
-version compared — nix-update’s `--version-regex`\. Holds a release
-line, or picks one product of a repository that tags several\.
+For an input pinned to a release tag: only tags this matches are
+candidates, and its one capture group is the version compared —
+nix-update’s `--version-regex`\. Holds a release line, or picks one
+product of a repository that tags several\. Without it the input
+follows the repository’s latest release, else its highest stable
+tag of the same prefix\. An input pinned to a revision never moves\.
 
 _Type:_
 null or string

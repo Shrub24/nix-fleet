@@ -1,9 +1,9 @@
-"""Tag-pinned inputs: classification, resolution, write-back and relock.
+"""Release-tag pins after the lock refresh: resolution, write-back and relock.
 
-No network and no real Nix: ``git`` answers ``ls-remote`` for tags named in the
-fixture, ``nix`` reads ``<name>.url = "…";`` lines for ``eval`` and rewrites
-revisions for ``flake update``, and ``flake-edit`` moves an input to the ref the
-fixture names for it.
+No network and no real Nix: ``nix`` reads ``<name>.url = "…";`` lines for
+``eval`` and rewrites revisions for ``flake update``, and ``flake-edit`` moves
+an input to the ref the fixture names for it, leaves any other input alone, and
+logs an error for an input whose lookup the fixture fails.
 """
 
 from __future__ import annotations
@@ -14,18 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-
-from package_updates import input_policy
-from package_updates.input_policy import (
-    BRANCH,
-    FIXED,
-    STABLE,
-    Override,
-    PolicyError,
-    classify,
-    derive,
-)
+from package_updates.release_tags import Override
 from package_updates.runner import _refresh
 
 OLD = "a" * 40
@@ -35,7 +24,7 @@ NIX = """#!{python}
 import json, os, pathlib, re, sys
 args = sys.argv[1:]
 with open(os.environ["FIXTURE_CALLS"], "a") as calls:
-    calls.write("nix " + " ".join(args[:2]) + (" " + " ".join(args[2:]) if args[:2] == ["flake", "update"] else "") + "\\n")
+    calls.write(" ".join(["nix", *(args if args[:2] == ["flake", "update"] else args[:2])]) + "\\n")
 if args[:2] == ["eval", "--impure"]:
     path = re.search(r'import "([^"]+)"', args[-1]).group(1)
     text = pathlib.Path(path).read_text()
@@ -46,15 +35,10 @@ if args[:2] == ["flake", "update"]:
         sys.exit(1)
     lock = pathlib.Path("flake.lock")
     data = json.loads(lock.read_text())
-    for name in args[2:]:
+    # A tag pin re-locks at its tag; only the fixture's branch inputs move.
+    for name in args[2:] or os.environ["FIXTURE_BRANCHES"].split():
         data["nodes"][name]["locked"]["rev"] = "{new}"
     lock.write_text(json.dumps(data))
-"""
-
-GIT = """#!{python}
-import os, sys
-ref = sys.argv[-1].removeprefix("refs/tags/")
-sys.exit(0 if ref in os.environ.get("FIXTURE_TAGS", "").split() else 2)
 """
 
 FLAKE_EDIT = """#!{python}
@@ -64,13 +48,16 @@ flake = pathlib.Path(args[args.index("--flake") + 1])
 name = args[-1]
 with open(os.environ["FIXTURE_CALLS"], "a") as calls:
     calls.write(f"flake-edit {{name}}\\n")
-target = json.loads(os.environ["FIXTURE_RELEASES"]).get(name)
-if target is None:
-    print("Failed to fetch tags for fixture/" + name + ": rate limited", file=sys.stderr)
+if name in os.environ.get("FIXTURE_LOOKUP_FAILS", "").split():
+    assert os.environ.get("CI") and os.environ.get("FE_LOG") == "off,flake_edit::forge::update=error"
+    print("\x1b[31mERROR\x1b[0m flake_edit::forge::update: Failed to fetch tags for fixture/" + name, file=sys.stderr)
     sys.exit(0)
+target = json.loads(os.environ["FIXTURE_RELEASES"]).get(name)
 text = flake.read_text()
 url = re.search(name + r'\\.url = "([^"]+)";', text).group(1)
 current = url.rsplit("/", 1)[1]
+if target is None:
+    sys.exit(0)
 if current == target:
     print(f"{{name}} is already on the latest version: {{current}}.")
     sys.exit(0)
@@ -91,40 +78,6 @@ def github(repo: str, ref: str | None = None) -> dict:
     return {"locked": {**original, "rev": OLD, "lastModified": 0}, "original": original}
 
 
-class DeriveTest(unittest.TestCase):
-    def ls_remote(self, tags):
-        return lambda argv, **_: SimpleNamespace(
-            returncode=0 if argv[-1].removeprefix("refs/tags/") in tags else 2, stderr=""
-        )
-
-    def test_a_version_tag_is_stable(self):
-        original = github("vicinae", "v0.29.2")["original"]
-        self.assertEqual(derive(original, self.ls_remote({"v0.29.2"})), STABLE)
-
-    def test_a_version_shaped_branch_is_a_branch(self):
-        original = github("nixpkgs", "nixos-25.11")["original"]
-        self.assertEqual(derive(original, self.ls_remote(set())), BRANCH)
-
-    def test_a_revision_pin_is_fixed(self):
-        self.assertEqual(derive({**github("x")["original"], "rev": OLD}), FIXED)
-
-    def test_no_ref_is_a_branch_without_asking_the_remote(self):
-        def refuse(*_, **__):
-            raise AssertionError("asked the remote")
-
-        self.assertEqual(derive(github("x")["original"], refuse), BRANCH)
-
-    def test_an_unreachable_remote_is_named(self):
-        failing = lambda *_, **__: SimpleNamespace(returncode=128, stderr="could not resolve host")
-        with self.assertRaisesRegex(PolicyError, "cannot list tags of https://github.com/fixture/x"):
-            derive(github("x", "v1.0.0")["original"], failing)
-
-    def test_a_scheduled_run_skips_fixed_inputs(self):
-        lock = {"nodes": {"a": github("a", "v1.0.0"), "b": github("b")}}
-        policies = classify(lock, {"a": "a", "b": "b"}, {"a": Override(FIXED, reason="held")}, [])
-        self.assertEqual(policies, {"b": BRANCH})
-
-
 class TagMoveTest(unittest.TestCase):
     """The scheduled run over a repository with tag-pinned inputs."""
 
@@ -141,7 +94,7 @@ class TagMoveTest(unittest.TestCase):
         self.calls = self.root / "calls"
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name, text in (("nix", NIX), ("git", GIT), ("flake-edit", FLAKE_EDIT), ("write-flake", WRITE_FLAKE)):
+        for name, text in (("nix", NIX), ("flake-edit", FLAKE_EDIT), ("write-flake", WRITE_FLAKE)):
             stub = bin_dir / name
             stub.write_text(text.format(python=sys.executable, new=NEW))
             stub.chmod(0o755)
@@ -166,7 +119,7 @@ class TagMoveTest(unittest.TestCase):
         os.environ.update(
             PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
             FIXTURE_CALLS=str(self.calls),
-            FIXTURE_TAGS="v0.22.4 v0.29.2",
+            FIXTURE_BRANCHES="nixpkgs",
             FIXTURE_RELEASES=json.dumps({"hermes": "v0.23.3", "vicinae": "v0.30.1"}),
         )
 
@@ -198,10 +151,12 @@ class TagMoveTest(unittest.TestCase):
         self.assertEqual(hermes.compare, "https://github.com/fixture/hermes/compare/v0.22.4...v0.23.3")
         self.assertEqual(hermes.release, "https://github.com/fixture/hermes/releases/tag/v0.23.3")
 
-    def test_branch_inputs_refresh_their_lock_and_keep_their_declaration(self):
+    def test_one_lock_refresh_moves_every_input_before_the_tags_move(self):
         self.run_refresh()
 
-        self.assertIn("nix flake update nixpkgs", self.calls.read_text().splitlines())
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(calls[0], "nix flake update")
+        self.assertIn("flake-edit nixpkgs", calls)
         self.assertEqual(self.revision("nixpkgs"), NEW)
         self.assertIn('"github:fixture/nixpkgs/nixos-unstable"', self.text("flake.nix"))
 
@@ -255,11 +210,32 @@ class TagMoveTest(unittest.TestCase):
         self.assertNotIn("hermes", {entry.name for entry in entries})
 
     def test_a_failed_lookup_is_reported_not_taken_for_current(self):
-        os.environ["FIXTURE_RELEASES"] = json.dumps({"vicinae": "v0.30.1"})
+        os.environ["FIXTURE_LOOKUP_FAILS"] = "hermes"
 
-        _, failed, _ = self.run_refresh()
+        entries, failed, _ = self.run_refresh()
 
-        self.assertEqual(failed["hermes"], "Failed to fetch tags for fixture/hermes: rate limited")
+        self.assertEqual(set(failed), {"hermes"})
+        self.assertIn("Failed to fetch tags for fixture/hermes", failed["hermes"])
+        self.assertIn("vicinae", {entry.name for entry in entries})
+
+    def test_a_followed_input_is_left_to_what_it_follows(self):
+        lock = json.loads(self.text("flake.lock"))
+        lock["nodes"]["root"]["inputs"]["flake-parts"] = ["nix-fleet", "flake-parts"]
+        (self.root / "flake.lock").write_text(json.dumps(lock))
+        for path in ("modules/inputs.nix", "flake.nix"):
+            text = self.text(path).replace("}\n", '  flake-parts.follows = "nix-fleet/flake-parts";\n}\n')
+            (self.root / path).write_text(text)
+        overrides = {
+            "hermes": Override(file="modules/inputs.nix"),
+            "vicinae": Override(file="modules/inputs.nix"),
+            "flake-parts": Override(file="modules/inputs.nix"),
+        }
+
+        entries, failed, failure = self.run_refresh(overrides)
+
+        self.assertEqual((failed, failure), ({}, None))
+        self.assertNotIn("flake-edit flake-parts", self.calls.read_text().splitlines())
+        self.assertEqual({entry.name for entry in entries}, {"hermes", "vicinae", "nixpkgs"})
 
     def test_a_flake_file_input_declared_outside_the_repository_is_refused(self):
         _, failed, _ = self.run_refresh({"vicinae": Override(file="modules/inputs.nix")})

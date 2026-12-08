@@ -17,12 +17,11 @@ relocking. Input update policy belongs next to the input it governs.
 - **BREAKING** `perSystem.packageUpdates.*` moves to `ci.updates.*`:
   `packages.<name> = { paths; reason; }` replaces the `packages` list and
   `writeSets`; `lockfiles` and `commands` keep their shape; `deferredInputs` is
-  removed in favour of an input's `fixed` policy.
-- Every flake input follows a version policy: `stable`, `unstable`, `branch` or
-  `fixed`, with an optional `versionRegex`. Its default is derived from the locked
-  ref, so most inputs declare nothing. Overrides are declared on the input's
-  flake-file declaration (`flake-file.inputs.<name>.update`), never rendered into
-  `flake.nix`.
+  removed: an input is held by pinning a `rev` in its URL.
+- Every flake input moves with one `nix flake update`; release-tag pins then move to
+  their latest release. The one per-input setting, `versionRegex`, is declared on the
+  input's flake-file declaration (`flake-file.inputs.<name>.update`), never rendered
+  into `flake.nix`.
 - Tag-pinned inputs move to their newest matching release through flake-edit, in the
   same transaction and pull request as everything else. The file that declares the
   input is the one edited; `flake.nix` is regenerated and only the moved inputs are
@@ -40,22 +39,22 @@ relocking. Input update policy belongs next to the input it governs.
 
 ### New Capabilities
 
-- `input-version-policy`: how each flake input's update target is chosen, where its
-  policy is declared, and how a moved tag is written back and relocked.
+- `input-updates`: how each flake input's update target is chosen, where its tag
+  regex is declared, and how a moved tag is written back and relocked.
 
 ### Modified Capabilities
 
 - `federated-ci`: the interface becomes one module and one flake-level namespace,
   and documents itself.
 - `package-updates`: the registry moves to `ci.updates` at flake level, write sets
-  join their package, and deferral becomes input policy.
+  join their package, and deferral becomes a `rev` pin.
 
 ## Impact
 
 - nix-fleet: `modules/flake/ci.nix`, `cache-root.nix` and `package-updates.nix` split
   into sibling files under `modules/ci/`; nix-fleet's own adoption moves to
   `modules/flake/ci.nix`; `bifrost-updates.nix` registers through `ci.updates`.
-- `pkgs/package-updates`: input policy, the flake-edit source, write-back, the
+- `pkgs/package-updates`: release-tag moves, the flake-edit source, write-back, the
   report section, the renamed app.
 - flake-edit, carried as patches over nixpkgs' package until upstream releases them:
   per-input `version_regex`, and release selection by the forge's latest-release

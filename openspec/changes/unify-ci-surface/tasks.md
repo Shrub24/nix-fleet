@@ -27,6 +27,10 @@ builtins.attrNames` lists `ci`, `fleet`, `tooling` only.
 
 ## 3. Input policy
 
+The policies of 3.1, 5.1 and 5.2 were implemented and then reduced to one lock
+refresh plus release-tag moves with `update.versionRegex` (design: "One lock
+refresh, then release tags"); 5.6 records that reduction.
+
 - [x] 3.1 Declare `flake-file.inputs.<name>.update = { version; versionRegex; reason; }`
       from `flakeModules.ci`, with a named failure for `fixed` without `reason` and for a
       regex without one capture group; add a check over flake-file plus `flakeModules.ci`
@@ -67,6 +71,11 @@ builtins.attrNames` lists `ci`, `fleet`, `tooling` only.
       access token, keeping the push token out of it; verify `ci-updates` with a batch
       stub that fails without the read-only token or with the push token in its
       environment.
+- [x] 5.6 Replace the policies with one `nix flake update` followed by flake-edit over
+      every input with its own lock node; drop `update.version` and `update.reason`;
+      verify tests for a followed input (neither refused nor looked up), a failed
+      lookup named by flake-edit's error, and an explicit request moving only the
+      named inputs.
 
 ## 6. Documentation
 
