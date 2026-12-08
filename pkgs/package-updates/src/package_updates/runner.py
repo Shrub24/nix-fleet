@@ -1,6 +1,7 @@
 """Refresh flake inputs, then run each update as a local file transaction.
 
-An input moves by its version policy (``input_policy``). An update is a
+Inputs move with ``nix flake update``, then release-tag pins move to their
+newest release (``release_tags``). An update is a
 registered package, run through nix-update with its own policy
 (``passthru.updateScript`` and nix-update's discovery), or a registered command
 that edits only its declared write set, such as a lockfile refresh. Versions and the
@@ -17,9 +18,9 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import flake_update, input_policy
+from . import flake_update, release_tags
 from .flake_update import FlakeUpdateError
-from .input_policy import Override, PolicyError
+from .release_tags import Override, PolicyError
 from .report import (
     ABORTED,
     COMPLETE,
@@ -88,7 +89,7 @@ def load_registry(environ=os.environ) -> Registry:
         write_sets[name] = tuple(entry["paths"])
 
     try:
-        overrides = input_policy.load_overrides(data.get("inputs", {}))
+        overrides = release_tags.load_overrides(data.get("inputs", {}))
     except PolicyError as error:
         raise UpdateError(str(error)) from error
 
@@ -146,8 +147,8 @@ def select(registry: Registry, requested: list[str], refresh_inputs: bool = Fals
 def lock_refresh(requested_inputs: list[str], refresh_all: bool) -> list[str] | None:
     """Decide which inputs a run refreshes: None means the lock is left alone.
 
-    Explicit inputs move exactly those; ``refresh_all`` moves every input by
-    its policy. Package-only runs never touch the lock.
+    Explicit inputs move exactly those; ``refresh_all`` moves every input.
+    Package-only runs never touch the lock.
     """
     if requested_inputs:
         return list(requested_inputs)
@@ -213,34 +214,37 @@ def _refresh(
 ) -> tuple[list[InputEntry], dict[str, str], str | None]:
     """Move the selected inputs; return what moved, what failed, or the named failure.
 
-    Branch inputs refresh first in one lock update; tag inputs then move one at a
-    time. An empty branch selection is skipped rather than passed on: ``nix flake
-    update`` with no names would move every input, fixed ones included.
+    One ``nix flake update`` moves the selection (every input when empty); a
+    revision pin cannot move and a tag pin re-locks at its tag. Tag pins then
+    move one at a time to their newest release.
     """
     try:
         lock = flake_update.read_lock(root)
         nodes = flake_update.top_level_nodes(lock)
-        policies = input_policy.classify(lock, nodes, overrides, requested)
-    except (PolicyError, FlakeUpdateError) as error:
-        return [], {}, str(error)
-    branches = sorted(name for name, policy in policies.items() if policy == input_policy.BRANCH)
-    entries = []
-    try:
-        if branches:
-            entries = [
-                InputEntry(
-                    name=change.name,
-                    before=change.before,
-                    after=change.after,
-                    date=change.date,
-                    source=change.source,
-                    compare=flake_update.compare_url(change),
-                )
-                for change in flake_update.apply(branches, root)
-            ]
+        changes = flake_update.apply(requested, root)
     except FlakeUpdateError as error:
         return [], {}, str(error)
-    moves, failed = input_policy.move_tags(root, overrides, policies, lock, nodes, write_flake)
+    try:
+        moves, failed = release_tags.move_tags(
+            root, overrides, requested or sorted(nodes), lock, nodes, write_flake
+        )
+    except PolicyError as error:
+        moves, failed, failure = [], {}, str(error)
+    else:
+        failure = None
+    moved = {move.name for move in moves}
+    entries = [
+        InputEntry(
+            name=change.name,
+            before=change.before,
+            after=change.after,
+            date=change.date,
+            source=change.source,
+            compare=flake_update.compare_url(change),
+        )
+        for change in changes
+        if change.name not in moved
+    ]
     entries += [
         InputEntry(
             name=move.name,
@@ -253,7 +257,7 @@ def _refresh(
         )
         for move in moves
     ]
-    return sorted(entries, key=lambda entry: entry.name), failed, None
+    return sorted(entries, key=lambda entry: entry.name), failed, failure
 
 
 def update(

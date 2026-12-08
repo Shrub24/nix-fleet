@@ -1,6 +1,6 @@
 # flakeModules.ci: the update transaction. One registry of what this repository
-# updates — its packages, ecosystem lockfiles and commands, and every flake input by
-# its version policy (inputs.nix) — run by the shared runner as `update-all` and
+# updates — its packages, ecosystem lockfiles and commands, and every flake input,
+# release-tag pins moved to their latest release (inputs.nix) — run by the shared runner as `update-all` and
 # proposed by the scheduled `package-updates` effect as one pull request.
 _:
 let
@@ -414,7 +414,7 @@ let
                   program = command.program { inherit pkgs system; };
                   inherit (command) paths;
                 }) updates.commands;
-                inputs = updates.inputPolicies;
+                inputs = updates.releaseTags;
                 # A flake-file repository regenerates flake.nix (flake-file exports
                 # write-flake as a package); any other repository edits it directly.
                 writeFlake = if config.packages ? write-flake then lib.getExe config.packages.write-flake else null;

@@ -8,7 +8,7 @@ fact, so no repository restates its coordinates and none depends on the operator
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | nix-fleet             | `flakeModules.ci`, `packages.ci-enrol`, `packages.flake-edit`, `services.niks3-cache.nixbot`, `lib.ci`, the instance facts, the nixbot input pin |
 | the instance operator | the nixbot service and App, the cache, and which repositories are enrolled                                                                       |
-| each repository       | its `checks`, packages, update registrations and input policy, its own `ci.*` values and effects                                                 |
+| each repository       | its `checks`, packages, update registrations and tag regexes, its own `ci.*` values and effects                                                  |
 
 ## Policy
 
@@ -120,44 +120,36 @@ one transaction and one pull request, so CI builds the combination once. An
 
 Each update policy sits with the thing it governs, so nothing restates a name:
 
-| Policy                         | Lives                                                                                      |
-| ------------------------------ | ------------------------------------------------------------------------------------------ |
-| the repository's CI            | one `modules/flake/ci.nix`: `ci.retention.*`, `ci.updates.when`, `.autoMerge`, lockfiles   |
-| that a package is updated      | the feature owning it: `ci.updates.packages.<name> = { };` beside its other definitions    |
-| how a package's version moves  | the derivation: `passthru.updateScript = nix-update-script { extraArgs = [ … ]; }`         |
-| how a flake input's ref moves  | its flake-file declaration: `flake-file.inputs.<name>.update = { … };`, beside its URL     |
-| anything else (generated pins) | `ci.updates.commands.<name> = { program; paths; }` in the feature owning the written paths |
+| Policy                            | Lives                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------ |
+| the repository's CI               | one `modules/flake/ci.nix`: `ci.retention.*`, `ci.updates.when`, `.autoMerge`, lockfiles   |
+| that a package is updated         | the feature owning it: `ci.updates.packages.<name> = { };` beside its other definitions    |
+| how a package's version moves     | the derivation: `passthru.updateScript = nix-update-script { extraArgs = [ … ]; }`         |
+| which release tags an input takes | its flake-file declaration: `flake-file.inputs.<name>.update.versionRegex`, beside its URL |
+| anything else (generated pins)    | `ci.updates.commands.<name> = { program; paths; }` in the feature owning the written paths |
 
-The input policy is declared by `flakeModules.ci` on flake-file's input submodule;
+The tag regex is declared by `flakeModules.ci` on flake-file's input submodule;
 `write-flake` renders only flake reference attributes, so it never reaches
 `flake.nix`. A repository without flake-file has no declaration to carry it, so its
-inputs follow the derived default.
+release-tag inputs follow the latest release unfiltered.
 
 #### Flake inputs
 
-| `update.version` | Moves                                                                                              |
-| ---------------- | -------------------------------------------------------------------------------------------------- |
-| (unset)          | as its locked ref implies: a release tag is `stable`, a branch or no ref `branch`, a `rev` `fixed` |
-| `stable`         | to the repository's latest release, else its highest release tag of the same prefix                |
-| `unstable`       | as `stable`, admitting pre-releases                                                                |
-| `branch`         | the lock to the ref's current head; the declaration is untouched                                   |
-| `fixed`          | never on schedule; needs `update.reason`, or evaluation fails                                      |
-
-Whether a ref is a tag is asked of the remote (`git ls-remote --tags`), not read
-from its shape: `nixos-25.11` looks like a version and is a branch. Without a
-release, a tag of another prefix never qualifies (`bolt-v1.2.1` never moves to
-`pi-v2.0.0`), nor does a pre-release (`rc.13-v0.23.2`). `update.versionRegex` narrows
-the candidates further: only tags it matches qualify, and its one capture group is
-the version compared, as nix-update's `--version-regex`:
+The scheduled run moves every input with one `nix flake update`: a branch or
+unpinned input moves to its current head, a tag pin re-locks at its tag, and a
+`rev` pin cannot move, which is how an input is held. A `follows` input moves with
+what it follows. Release-tag pins then move to their repository's latest release,
+else its highest tag of the same prefix; a tag of another prefix never qualifies
+(`bolt-v1.2.1` never moves to `pi-v2.0.0`), nor does a pre-release
+(`rc.13-v0.23.2`). A ref that is not a version (`master`, `deploy/live`) is left
+to the lock refresh. `update.versionRegex` narrows the candidates: only tags it
+matches qualify, and its one capture group is the version compared, as nix-update's
+`--version-regex`:
 
 ```nix
 flake-file.inputs.noctalia = {
   url = "github:noctalia-dev/noctalia/v5.4.1";
   update.versionRegex = "v(5\\..*)"; # stay on the 5.x line
-};
-flake-file.inputs.nixpkgs.update = {
-  version = "fixed";
-  reason = "held until the toolchain bump is reviewed";
 };
 ```
 
@@ -165,14 +157,15 @@ A tag move is chosen by flake-edit (`packages.<system>.flake-edit`, nixpkgs' wit
 nix-fleet's selection patches) on a scratch copy of `flake.nix`, then written back
 to the one file in this repository that declares the input's URL; `write-flake`
 regenerates `flake.nix`, which must then declare the new URL, and only that input is
-relocked. A literal that is not exactly once in its file, a regeneration that drops
-the move, or a release that does not lock is reported with its reason and leaves
-that input as it was; the other inputs still move.
+relocked. A failed release lookup, a literal that is not exactly once in its file, a
+regeneration that drops the move, or a release that does not lock is reported with
+its reason and leaves that input as it was; the other inputs still move. flake-edit
+also moves a stable release channel (`nixos-25.11` to `nixos-26.05`); an unstable
+one is left to the lock refresh.
 
-`--input <name>` moves exactly the named inputs by their derived policy, a `fixed`
-one included; that is how a held input is moved once its upstream is fixed. An
-unknown name, or a policy for an input the lock does not have, fails the input
-refresh by name; the registered updates still run against the old lock.
+`--input <name>` refreshes and, for a tag pin, moves exactly the named inputs. A
+failed lock refresh fails the input refresh by name; the registered updates still
+run against the old lock.
 
 #### Registered updates
 

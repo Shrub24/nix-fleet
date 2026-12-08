@@ -1,6 +1,6 @@
 # flake-edit, the update transaction's tag resolver, at a pinned release carrying
 # the patches that make its selection follow the maintainer's releases and the
-# input's version policy. Drop each patch once a flake-edit release carries it.
+# input's tag regex. Drop each patch once a flake-edit release carries it.
 {
   lib,
   rustPlatform,

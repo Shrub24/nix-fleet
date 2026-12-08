@@ -52,9 +52,9 @@ apps stay per system and read the same rendered registry. `packages.<name>` take
 `paths` and `reason`, replacing `writeSets`; a non-empty `paths` without a `reason`
 fails as today.
 
-### Input policy on the flake-file declaration
+### Tag regex on the flake-file declaration
 
-`flakeModules.ci` declares `update = { version; versionRegex; reason; }` on
+`flakeModules.ci` declares `update.versionRegex` on
 `flake-file.inputs.<name>`. The module system merges it into flake-file's submodule;
 `inputsExpr` never renders it. The declaration is unconditional: in a repository
 without flake-file the option exists alone and still carries overrides, though no
@@ -63,23 +63,27 @@ file renders it. Alternatives rejected: a `ci.updates.inputs` table keyed by nam
 and the generated `flake.nix` would have to carry them), extra attributes in
 `flake.nix` inputs (Nix rejects them), overlays (they modify packages, not inputs).
 
-### The default comes from the remote
+### One lock refresh, then release tags
 
-An input is `stable` when its ref is a tag on its remote (`git ls-remote --tags`),
-`branch` when the ref is a branch or absent, and `fixed` when a `rev` is pinned. A
-name-shape heuristic was rejected: `nixos-25.11` looks like a version and is a branch.
+Every input moves with one `nix flake update`; a `rev` pin cannot move, which is how
+an input is held, and a `follows` input moves with what it follows. flake-edit then
+moves release-tag pins and itself skips refs that are not versions. Four per-input
+policies (`stable`, `unstable`, `branch`, `fixed`), classified first by asking each
+remote, were implemented and removed: no repository set one, every held input was
+already a `rev` pin, and their stale-policy validation refused the `follows` inputs
+every consumer declares, failing each consumer's input refresh.
 
 ### flake-edit resolves; two patches make it standard
 
 The runner writes a flake-edit config carrying each input's `versionRegex` and runs
-`flake-edit update --no-lock` for the `stable` and `unstable` inputs, as flake-file
+`flake-edit update --no-lock` for each input with its own lock node, as flake-file
 already runs `flake-edit follow` with a generated config. Two changes to flake-edit:
 
 - **A:** a per-input `version_regex` in its config, filtering tags and extracting the
   compared version with one capture group (nix-update's `--version-regex`).
 - **B:** select the forge's latest-release marker when the repository publishes
   releases, else the highest tag of the current prefix by `semver::VersionReq`
-  matching, which excludes pre-releases unless the input is `unstable`.
+  matching, which excludes pre-releases.
 
 Both are written on a `Shrub24/flake-edit` branch, offered upstream, and carried in
 `pkgs/flake-edit/` as patch files over nixpkgs' `flake-edit` until a release carries
@@ -145,7 +149,7 @@ runner directly and is unaffected.
   check evaluates the merged submodule and the rendered `flake.nix`; a collision
   fails there.
 - [The latest-release marker and nix-update's release feed can disagree] → the
-  runner's tests feed both backends the same tag and release fixtures per policy.
+  runner's tests feed both backends the same tag and release fixtures.
 - [A nixpkgs bump breaks the flake-edit patches] → the build fails loudly; the patches
   are rebased or dropped once a release carries them.
 - [Classification needs the network] → an unreachable remote fails that input by name.

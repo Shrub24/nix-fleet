@@ -47,6 +47,8 @@ if [ "${{1:-}}" = flake ] && [ "${{2:-}}" = update ]; then
     exit 3
   fi
   shift 2
+  # No names moves every input; the fixture lock has one.
+  [ $# -gt 0 ] || set -- niks3
   for name in "$@"; do
     pattern="old-$name\\\""
     replacement="new-$name\\\""
@@ -579,7 +581,7 @@ class ProducerRunTest(ReportTestCase):
 
         self.assertEqual(code, 1)
         document = self.document()
-        self.assertIn("nix flake update niks3 failed", document["inputFailure"])
+        self.assertIn("nix flake update failed", document["inputFailure"])
         self.assertEqual(document["inputs"], [])
         self.assertEqual(document["packages"][0]["status"], "updated")
 

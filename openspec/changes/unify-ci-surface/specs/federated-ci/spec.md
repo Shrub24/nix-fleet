@@ -22,9 +22,10 @@ pins.
 
 ### Requirement: Updates are one transaction over every source
 
-Inputs, packages, lockfiles and commands MUST be proposed in one pull request, each
-input moved by its version policy; an update writing outside its write set MUST NOT
-be adopted; an empty registry MUST still refresh every input that is not `fixed`.
+Inputs, packages, lockfiles and commands MUST be proposed in one pull request, with
+every input refreshed and release-tag pins moved to their latest release; an update
+writing outside its write set MUST NOT be adopted; an empty registry MUST still
+refresh every input.
 
 #### Scenario: Only flake.lock
 

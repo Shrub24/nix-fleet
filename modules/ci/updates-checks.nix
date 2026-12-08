@@ -30,10 +30,7 @@ let
         };
         beta = { };
       };
-      flake-file.inputs.nixpkgs.update = {
-        version = "fixed";
-        reason = "fixture: upstream pin held";
-      };
+      flake-file.inputs.nixpkgs.update.versionRegex = "nixos-(.*)";
       perSystem =
         { pkgs, ... }:
         {
@@ -67,15 +64,7 @@ let
     update.versionRegex = "v(1\\..*)";
   };
   render = config: "${config.flake.packages.x86_64-linux.write-flake}";
-  policyOf =
-    config:
-    builtins.tryEval (
-      builtins.deepSeq config.ci.updates.inputPolicies.hermes config.ci.updates.inputPolicies.hermes
-    );
-  fixedWithoutReason = withFlakeFile {
-    inherit url;
-    update.version = "fixed";
-  };
+  policyOf = config: config.ci.updates.releaseTags.hermes;
 in
 {
   perSystem =
@@ -91,9 +80,8 @@ in
       runner = pkgs.callPackage ../../pkgs/package-updates { };
     in
     {
-      # The input policy composed with flake-file: overrides stay out of the
-      # rendered flake.nix, reach the runner with their declaring file, and a
-      # fixed input without a reason fails evaluation.
+      # The tag regex composed with flake-file: a tag regex stays out of the
+      # rendered flake.nix and reaches the runner with its declaring file.
       checks.ci-input-policy =
         assert lib.assertMsg (
           render plain == render overridden
@@ -104,16 +92,11 @@ in
           })
         ) "ci: the flake.nix comparison must see a changed input";
         assert lib.assertMsg (
-          (policyOf overridden).value == {
-            version = null;
+          policyOf overridden == {
             versionRegex = "v(1\\..*)";
-            reason = null;
             file = "modules/ci/updates-checks.nix";
           }
         ) "ci: the policy and the file declaring the input must reach the runner";
-        assert lib.assertMsg (
-          !(policyOf fixedWithoutReason).success
-        ) "ci: a fixed input without a reason must fail evaluation";
         pkgs.runCommand "ci-input-policy-check" { } "touch $out";
 
       # Offline runner contract: selection, ordering, refusals and transactions.
@@ -142,7 +125,7 @@ in
 
       # The consumer's app binds the consumer's own evaluated updater — never
       # this repository's pin — and its registry carries the consumer's own
-      # registrations and input policy.
+      # registrations and tag regexes.
       checks.package-updates-consumer =
         pkgs.runCommand "package-updates-consumer-check"
           {
@@ -190,8 +173,8 @@ in
               jq . "$registry"
               exit 1
             }
-            jq -e '.inputs.nixpkgs.version == "fixed"' "$registry" >/dev/null || {
-              echo "package-updates: the input policy did not reach the registry"
+            jq -e '.inputs.nixpkgs.versionRegex == "nixos-(.*)"' "$registry" >/dev/null || {
+              echo "package-updates: the tag regex did not reach the registry"
               jq . "$registry"
               exit 1
             }
