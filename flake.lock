@@ -23,11 +23,11 @@
     },
     "flake-file": {
       "locked": {
-        "lastModified": 1796241694,
-        "narHash": "sha256-AShOpvtpN9K0AfevWIlV6yjnL6Nb2tUsp4gjPVqs6t8=",
+        "lastModified": 1798395273,
+        "narHash": "sha256-BnMC9xDZQuer9oeQpr+IAUvoKKrWXgmoeYRypTyLb4A=",
         "owner": "denful",
         "repo": "flake-file",
-        "rev": "14e9d8273253aaa23477b3b2ac039db6922f307a",
+        "rev": "721f20a7d099061fefeef0b98bea7f19ccaf4939",
         "type": "github"
       },
       "original": {
@@ -134,11 +134,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1798133650,
-        "narHash": "sha256-2rvXFYkA23euPm2t5DRYd3QPDFRqZ29gRciOCJCUpuU=",
+        "lastModified": 1798271609,
+        "narHash": "sha256-RyqXT19cGiIB62mtaHsO+FqelbvC+LbF0q211xQyCxY=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "cdaea047fcab9e534ffff5011e32872ec500665d",
+        "rev": "08188e72276848880a783b2a36619fe3766f3173",
         "type": "github"
       },
       "original": {
