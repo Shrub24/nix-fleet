@@ -13,7 +13,7 @@ buildNpmPackage {
   pname = "bifrost-ui";
   inherit src version;
 
-  npmDepsHash = "sha256-dchF87p7YyNYNWuqb1E/fyVdjQy3q8Glj60UctcXKY4=";
+  npmDepsHash = "sha256-Pz/JCll64gSjwRRoXooQoTFBNrT67+6LVZyOtKxDxeo=";
 
   # `build` is vite build + typecheck + a copy step into the Go module tree,
   # which the Go derivation does itself; `build-enterprise` is that same build
